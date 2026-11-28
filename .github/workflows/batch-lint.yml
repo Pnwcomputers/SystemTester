@@ -60,14 +60,14 @@ jobs:
           if ($failed) { exit 1 }
           Write-Host "Static checks passed."
 
-      # Smoke test: launch the menu and pick "8. Exit" via stdin. The launcher
+      # Smoke test: launch the menu and pick "9. Exit" via stdin. The launcher
       # is interactive, so it must never be run without input (that loops forever).
       - name: Smoke test launcher (menu -> Exit)
         shell: cmd
         timeout-minutes: 3
         run: |
-          rem Feed input from a file: "(echo 8) | ..." sends "8 " (trailing space)
-          > "%RUNNER_TEMP%\menu_input.txt" echo 8
+          rem Feed input from a file: "(echo 9) | ..." sends "9 " (trailing space)
+          > "%RUNNER_TEMP%\menu_input.txt" echo 9
           cmd /d /c SystemTester.bat < "%RUNNER_TEMP%\menu_input.txt"
           if errorlevel 1 (
             echo ::error::SystemTester.bat exited with code %errorlevel%
