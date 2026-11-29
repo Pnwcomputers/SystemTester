@@ -9,6 +9,7 @@
 | Sysinternals tools not found | Use launcher Menu Option 5 to auto-download (~35 MB from Microsoft) |
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
 | GPU tests all SKIPPED | Install NVIDIA/AMD drivers; nvidia-smi ships with NVIDIA drivers |
+| Extra Test Tools download fails | Disconnect any TLS-inspecting VPN/proxy and retry (these downloads keep certificate checks on). A "SHA-256 mismatch" means the file was not the expected release - nothing is kept. For a newer vendor release, update the URL and hash in `$script:ExtraToolCatalog`. Manual link is printed on failure |
 
 ---
 

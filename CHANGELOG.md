@@ -22,6 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.2] - 2026-11-28
+
+### 🚀 Added
+- **Extra Test Tools download manager** (batch Main Menu Option 7, PS menu option 22): downloads portable third-party test tools from official sources into `Tools\<ToolName>\`, the same way Option 5 fetches the Sysinternals Suite. Nothing is installed.
+  - Automatic: CrystalDiskInfo 9.9.5, CrystalDiskMark 9.0.3 (MIT, official CrystalMark SourceForge project), LibreHardwareMonitor (MPL-2.0, latest GitHub release), Prime95 30.19b20 (GIMPS EULA, mersenne.org link), BlueScreenView x64 (NirSoft freeware).
+  - Browser only: CPU-Z (CPUID terms forbid automated requests) and HWiNFO64 (free version allows commercial use only for a 14-day evaluation).
+- **Data-driven tool catalog** (`$script:ExtraToolCatalog`): one entry per tool with URL or GitHub repo, package type, minimum size, SHA-256, main EXE, license and homepage.
+- **Download verification**: minimum-size check, SHA-256 against the GitHub release asset digest or a pinned catalog hash (mismatch deletes the file), and Authenticode check on the main EXE (`HashMismatch` fails the install). Each tool folder gets a `SOURCE.txt` with URL, version, hash and signature result.
+- **`-DownloadTool` parameter** for scripted use: `Menu`, `List`, `All`, or catalog keys (`-DownloadTool CrystalDiskInfo,Prime95`). Honors `-DownloadDir`; returns exit code 1 if any tool fails.
+- **`Invoke-FileDownload`**: shared curl.exe -> BITS -> Invoke-WebRequest downloader, now used by both the GPU tool downloads and the Extra Test Tools manager.
+
+### 🔧 Changed
+- **Batch launcher menu**: Help moved from Option 7 to 8, Exit from 8 to 9.
+- **GPU tool downloads** (MSI Afterburner, FurMark) now use `Invoke-FileDownload`. Behavior is unchanged except that curl.exe now fails on HTTP errors (`--fail`) instead of saving the error page, and the cert bypass for VPN/TLS-inspection environments is kept for these two installers only. Extra Test Tools downloads keep certificate validation on, since their hash checks rely on it.
+
+### 🧪 CI
+- **Batch File Check smoke test** now exits with Option 9.
+
+---
+
 ## [3.1] - 2026-11-18
 
 ### 🔧 Fixed

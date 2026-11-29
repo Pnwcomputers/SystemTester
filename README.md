@@ -46,8 +46,9 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 | **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries to verify authenticity. |
 | **5** | Download/Update Sysinternals Suite | Automatically fetches or updates the required Sysinternals toolkit binaries. |
 | **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. |
-| **7** | Help / Troubleshooting | Displays common error resolutions, execution policy guides, and usage details. |
-| **8** | Exit | Safely closes the utility launcher. |
+| **7** | Download Extra Test Tools | Downloads portable third-party test tools (disk health, disk speed, sensors, CPU/RAM stress, BSOD analysis) from their official sources into `Tools\`. |
+| **8** | Help / Troubleshooting | Displays common error resolutions, execution policy guides, and usage details. |
+| **9** | Exit | Safely closes the utility launcher. |
 
 ---
 
@@ -61,6 +62,36 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 | **19** | Malware & Threat Scan | Standalone 4-pass triage scan (Autoruns, Process Explorer, ListDLLs, Event Audit). |
 | **20** | GUI Threat Launchers | Pre-configured Process Explorer & Autoruns threat-hunting shortcuts. |
 | **21** | Event Log Threat Audit | Standalone 14-day lookback audit for high-signal indicators of compromise (IoCs). |
+| **22** | Download Extra Test Tools | Same download manager as Main Launcher Option 7. |
+
+---
+
+## 🧰 Extra Test Tools (Main Menu Option 7)
+
+A download manager for portable third-party test tools, built the same way as the Sysinternals download: official sources only, nothing is installed, and everything stays on the drive under `Tools\<ToolName>\`.
+
+| Tool | Use | Source | License |
+| :--- | :--- | :--- | :--- |
+| CrystalDiskInfo | SMART health, temperature and wear | Official CrystalMark project on SourceForge | MIT |
+| CrystalDiskMark | Disk read/write benchmark | Official CrystalMark project on SourceForge | MIT |
+| LibreHardwareMonitor | Live temps, fans, voltages, clocks | GitHub releases (latest) | MPL-2.0 |
+| Prime95 | CPU / cache / RAM torture test | mersenne.org download link | GIMPS EULA |
+| BlueScreenView | Which driver caused each BSOD | nirsoft.net | NirSoft freeware |
+| CPU-Z | CPU, board and memory details | Opens cpuid.com (CPUID's terms forbid automated requests) | Freeware |
+| HWiNFO64 | Full hardware inventory and sensors | Opens hwinfo.com (free version is 14-day evaluation for commercial use) | Freeware / Pro |
+
+**Verification on every download:** minimum size check, SHA-256 check (GitHub release digest, or a hash pinned in the catalog), and an Authenticode check on the main EXE. A hash mismatch or a tampered signature (`HashMismatch`) deletes the download. Each tool folder gets a `SOURCE.txt` recording the URL, version, hash and signature result.
+
+**Scripted use:**
+
+```powershell
+.\SystemTester.ps1 -DownloadTool List                            # catalog and install state
+.\SystemTester.ps1 -DownloadTool All                             # every automatic tool
+.\SystemTester.ps1 -DownloadTool CrystalDiskInfo,Prime95          # specific tools
+.\SystemTester.ps1 -DownloadTool All -DownloadDir D:\Tools         # custom folder
+```
+
+**Adding a tool:** add one `[ordered]@{ ... }` entry to `$script:ExtraToolCatalog` in `SystemTester.ps1` (field list is documented above the catalog). Only add tools whose license allows free commercial use and scripted download from an official URL.
 
 ---
 

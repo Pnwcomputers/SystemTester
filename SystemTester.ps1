@@ -5,11 +5,12 @@
 param(
     [switch]$AutoRun,
     [string]$DownloadGPUTool = "",   # e.g. "MSIAfterburner" or "FurMark" - called from bat
-    [string]$DownloadDir = ""        # target directory for the downloaded file
+    [string]$DownloadTool = "",      # Extra Test Tools: "Menu", "List", "All" or catalog key(s), comma-separated
+    [string]$DownloadDir = ""        # target directory for the downloaded file(s)
 )
 
 # Constants
-$script:VERSION = "3.1"
+$script:VERSION = "3.2"
 $script:DXDIAG_TIMEOUT = 45
 $script:ENERGY_DURATION = 15
 $script:CPU_TEST_SECONDS = 10
@@ -39,8 +40,8 @@ $script:LaunchedViaBatch = $false
 # Pure-ASCII art — no UTF-8 box-drawing chars. Safe on PS 5.1 regardless of
 # console codepage; some Windows console hosts ignore chcp 65001 and decode
 # output as cp1252, producing mojibake with box-drawing characters.
-# Skipped entirely when invoked in download-only mode (-DownloadGPUTool).
-if (-not $DownloadGPUTool) {
+# Skipped entirely when invoked in download-only mode (-DownloadGPUTool / -DownloadTool).
+if (-not $DownloadGPUTool -and -not $DownloadTool) {
 try { $host.UI.RawUI.WindowTitle = "PNWC System Tester v$script:VERSION" } catch {}
 Clear-Host
 Write-Host ""
@@ -2833,6 +2834,152 @@ function New-Report {
     }
 }
 
+# =============================================================================
+# Shared file downloader - used by the GPU tool downloads and the Extra Test
+# Tools catalog. Tries curl.exe (WinHTTP/Schannel, native TLS 1.3) -> BITS ->
+# Invoke-WebRequest, stops on the first method that produces a file of at
+# least MinBytes. Returns an object: Success, Method, Bytes, Error.
+#
+# -AllowCertBypass keeps the v2.6 GPU-download behavior (curl --insecure and a
+# permissive cert callback for IWR) for VPN/TLS-inspection environments. The
+# Extra Test Tools catalog does NOT use it: those downloads are executables
+# checked against a SHA-256 / Authenticode signature, and a bypassed TLS
+# channel would let a man-in-the-middle swap both the file and its hash.
+# =============================================================================
+function Invoke-FileDownload {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$OutFile,
+        [long]$MinBytes = 1KB,
+        [int]$TimeoutSec = 300,
+        [switch]$AllowCertBypass
+    )
+
+    $result = [pscustomobject]@{ Success = $false; Method = ""; Bytes = 0; Error = "(none)" }
+    $outDir = Split-Path -Parent $OutFile
+    if ($outDir -and -not (Test-Path $outDir)) {
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+    }
+    if (Test-Path $OutFile) { Remove-Item $OutFile -Force -ErrorAction SilentlyContinue }
+
+    # Returns $true when the file exists and is big enough; deletes it otherwise.
+    $checkFile = {
+        param([string]$MethodName)
+        if (Test-Path $OutFile) {
+            $sz = (Get-Item $OutFile).Length
+            if ($sz -ge $MinBytes) {
+                $result.Success = $true
+                $result.Method  = $MethodName
+                $result.Bytes   = $sz
+                Write-Host "  [$MethodName] $([math]::Round($sz/1MB,2)) MB downloaded" -ForegroundColor DarkGray
+                return $true
+            }
+            Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+            $result.Error = "${MethodName}: file too small ($sz bytes - likely an error page)"
+        }
+        return $false
+    }
+
+    # Method 1: curl.exe (ships with Windows 10 1803+)
+    $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curlCmd) {
+        Write-Host "  Trying curl.exe..." -ForegroundColor Yellow
+        $curlArgs = @('--silent','--show-error','--location','--fail',
+                      '--max-time', "$TimeoutSec", '--retry', '1',
+                      '--user-agent', "SystemTester/$script:VERSION",
+                      '--output', $OutFile)
+        if ($AllowCertBypass) { $curlArgs += '--insecure' }
+        $curlArgs += $Url
+        & $curlCmd.Source @curlArgs 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            if (& $checkFile "curl.exe") { return $result }
+        } else {
+            $result.Error = "curl exited $LASTEXITCODE"
+            Write-Host "  curl.exe failed (exit $LASTEXITCODE)" -ForegroundColor DarkYellow
+            Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # Method 2: BITS
+    Write-Host "  Trying BITS..." -ForegroundColor Yellow
+    try {
+        Import-Module BitsTransfer -ErrorAction Stop
+        Start-BitsTransfer -Source $Url -Destination $OutFile -ErrorAction Stop
+        if (& $checkFile "BITS") { return $result }
+    } catch {
+        $result.Error = $_.Exception.Message
+        Write-Host "  BITS failed: $($result.Error)" -ForegroundColor DarkYellow
+        Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+    }
+
+    # Method 3: Invoke-WebRequest (.NET) with TLS 1.2/1.3 added, not assigned
+    Write-Host "  Trying Invoke-WebRequest..." -ForegroundColor Yellow
+    $prevCb   = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
+    $prevProt = [Net.ServicePointManager]::SecurityProtocol
+    $prevPref = $ProgressPreference
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        if ($AllowCertBypass) {
+            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+        }
+        $proto = $prevProt
+        try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+        try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls13 } catch {}
+        [Net.ServicePointManager]::SecurityProtocol = $proto
+
+        $iwParams = @{
+            Uri = $Url; OutFile = $OutFile; UseBasicParsing = $true
+            TimeoutSec = $TimeoutSec; UserAgent = "SystemTester/$script:VERSION"
+            ErrorAction = 'Stop'
+        }
+        if ($AllowCertBypass -and $PSVersionTable.PSVersion.Major -ge 7) {
+            $iwParams.SkipCertificateCheck = $true
+        }
+        Invoke-WebRequest @iwParams
+        if (& $checkFile "Invoke-WebRequest") { return $result }
+    } catch {
+        $result.Error = $_.Exception.Message
+        Write-Host "  Invoke-WebRequest failed: $($result.Error)" -ForegroundColor DarkYellow
+        Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
+    } finally {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCb
+        [Net.ServicePointManager]::SecurityProtocol = $prevProt
+        $ProgressPreference = $prevPref
+    }
+
+    return $result
+}
+
+# Fetch a small text/JSON document (used for the GitHub "latest release" API).
+# curl.exe first, then Invoke-WebRequest. Returns $null on failure.
+function Get-WebText {
+    param([Parameter(Mandatory)][string]$Url)
+
+    $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curlCmd) {
+        $text = & $curlCmd.Source --silent --show-error --location --fail --max-time 30 `
+            --user-agent "SystemTester/$script:VERSION" `
+            --header "Accept: application/vnd.github+json" $Url 2>$null
+        if ($LASTEXITCODE -eq 0 -and $text) { return ($text -join "`n") }
+    }
+
+    $prevProt = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        $proto = $prevProt
+        try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+        try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls13 } catch {}
+        [Net.ServicePointManager]::SecurityProtocol = $proto
+        $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 30 `
+            -UserAgent "SystemTester/$script:VERSION" `
+            -Headers @{ Accept = "application/vnd.github+json" } -ErrorAction Stop
+        return $resp.Content
+    } catch {
+        return $null
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $prevProt
+    }
+}
+
 # GPU Tool auto-downloader — called from SystemTester.bat via -DownloadGPUTool param.
 # Uses curl.exe -> BITS -> Invoke-WebRequest in order, stops on first success.
 # Keeping this in PS1 avoids all cmd.exe ^ continuation / delayed-expansion escaping
@@ -2865,8 +3012,6 @@ function Invoke-GPUToolDownload {
 
     $outFile = Join-Path $TargetDir $config.File
     $url     = $config.Url
-    $ok      = $false
-    $lastErr = "(none)"
 
     Write-Host ""
     Write-Host "Downloading $Tool..." -ForegroundColor Cyan
@@ -2875,79 +3020,11 @@ function Invoke-GPUToolDownload {
     Write-Host "  Trying curl.exe, BITS, then Invoke-WebRequest..." -ForegroundColor DarkGray
     Write-Host ""
 
-    # Method 1: curl.exe (WinHTTP/Schannel - TLS 1.3, VPN-safe)
-    $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
-    if ($curlCmd -and -not $ok) {
-        Write-Host "  Trying curl.exe..." -ForegroundColor Yellow
-        & curl.exe --silent --show-error --location --output $outFile `
-            --max-time 180 --retry 1 --insecure $url 2>&1 | Out-Null
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $outFile)) {
-            $sz = (Get-Item $outFile).Length
-            if ($sz -ge $config.MinBytes) {
-                $ok = $true
-                Write-Host "  [curl.exe] $([math]::Round($sz/1MB,1)) MB downloaded" -ForegroundColor DarkGray
-            } else {
-                Remove-Item $outFile -Force -ErrorAction SilentlyContinue
-                $lastErr = "curl: file too small ($sz bytes - likely an error page)"
-            }
-        } else {
-            $lastErr = "curl exited $LASTEXITCODE"
-        }
-    }
-
-    # Method 2: BITS
-    if (-not $ok) {
-        Write-Host "  Trying BITS..." -ForegroundColor Yellow
-        try {
-            Import-Module BitsTransfer -ErrorAction Stop
-            Start-BitsTransfer -Source $url -Destination $outFile -ErrorAction Stop
-            if (Test-Path $outFile) {
-                $sz = (Get-Item $outFile).Length
-                if ($sz -ge $config.MinBytes) {
-                    $ok = $true
-                    Write-Host "  [BITS] $([math]::Round($sz/1MB,1)) MB downloaded" -ForegroundColor DarkGray
-                } else {
-                    Remove-Item $outFile -Force -ErrorAction SilentlyContinue
-                    $lastErr = "BITS: file too small ($sz bytes)"
-                }
-            }
-        } catch {
-            $lastErr = $_.Exception.Message
-            Write-Host "  BITS failed: $lastErr" -ForegroundColor DarkYellow
-        }
-    }
-
-    # Method 3: Invoke-WebRequest (.NET)
-    if (-not $ok) {
-        Write-Host "  Trying Invoke-WebRequest..." -ForegroundColor Yellow
-        $prevCb   = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
-        $prevProt = [Net.ServicePointManager]::SecurityProtocol
-        try {
-            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-            $proto = $prevProt
-            try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls12 } catch {}
-            try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls13 } catch {}
-            [Net.ServicePointManager]::SecurityProtocol = $proto
-
-            Invoke-WebRequest -Uri $url -OutFile $outFile -UseBasicParsing -TimeoutSec 180 -ErrorAction Stop
-            if (Test-Path $outFile) {
-                $sz = (Get-Item $outFile).Length
-                if ($sz -ge $config.MinBytes) {
-                    $ok = $true
-                    Write-Host "  [IWR] $([math]::Round($sz/1MB,1)) MB downloaded" -ForegroundColor DarkGray
-                } else {
-                    Remove-Item $outFile -Force -ErrorAction SilentlyContinue
-                    $lastErr = "IWR: file too small ($sz bytes)"
-                }
-            }
-        } catch {
-            $lastErr = $_.Exception.Message
-            Write-Host "  IWR failed: $lastErr" -ForegroundColor DarkYellow
-        } finally {
-            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCb
-            [Net.ServicePointManager]::SecurityProtocol = $prevProt
-        }
-    }
+    # Shared downloader (v3.2). -AllowCertBypass keeps the v2.6 behavior for
+    # these two installers (VPN / TLS-inspection environments).
+    $dl      = Invoke-FileDownload -Url $url -OutFile $outFile -MinBytes $config.MinBytes -TimeoutSec 180 -AllowCertBypass
+    $ok      = $dl.Success
+    $lastErr = $dl.Error
 
     Write-Host ""
     if ($ok) {
@@ -2959,6 +3036,447 @@ function Invoke-GPUToolDownload {
         Write-Host "Last error: $lastErr" -ForegroundColor Red
         exit 1
     }
+}
+
+
+# =============================================================================
+# EXTRA TEST TOOLS - download manager (Batch Menu Option 7 / PS Menu Option 22)
+# =============================================================================
+# Each tool is installed portable (no installer is run) into its own folder:
+#   Tools\<Key>\...            extracted package
+#   Tools\<Key>\SOURCE.txt     where it came from, version, SHA-256, signature
+#
+# Verification, in order:
+#   1. Minimum file size (catches HTML error pages saved as the download)
+#   2. SHA-256 - from the GitHub release asset digest when the tool is
+#      published on GitHub, or a pinned hash in the catalog entry. A mismatch
+#      deletes the file and fails the install.
+#   3. Authenticode signature on the main EXE. HashMismatch (tampered binary)
+#      fails the install; an unexpected signer or an unsigned binary is
+#      reported as a warning so the tech can decide.
+#
+# Catalog fields:
+#   Key          short id used on the command line (-DownloadTool <Key>)
+#   Name/Category/Description   menu text
+#   Source       "GitHub" (resolve latest release via API) or "Direct"
+#   GitHubRepo   owner/repo                     (Source = GitHub)
+#   AssetPattern regex matched against the release asset file name
+#   Url/FileName fixed download URL and file name (Source = Direct)
+#   Package      "zip" (extracted) or "exe" (copied as-is)
+#   MinBytes     smallest plausible download size
+#   Sha256       optional pinned hash for Direct downloads
+#   Exe          main executable, relative to Tools\<Key>\ (wildcards OK)
+#   Signer       optional regex for the expected Authenticode signer subject
+#   License      license summary shown before download
+#   Homepage     official page (manual fallback)
+# =============================================================================
+$script:ExtraToolCatalog = @(
+    # --- Automatic downloads (license allows free commercial use; vendor/official host) ---
+    [ordered]@{
+        Key = "CrystalDiskInfo"; Name = "CrystalDiskInfo 9.9.5"; Category = "Disk health"
+        Description = "SMART health, temperature and wear for HDD/SSD/NVMe"
+        Source = "Direct"; Package = "zip"; Version = "9.9.5"
+        # Official CrystalMark project on SourceForge (crystalmark.info links here).
+        # Versioned URL on purpose: /files/latest/ can point at the installer build.
+        Url = "https://sourceforge.net/projects/crystaldiskinfo/files/9.9.5/CrystalDiskInfo9_9_5.zip/download"
+        FileName = "CrystalDiskInfo9_9_5.zip"; MinBytes = 5MB
+        Sha256 = "1A4CB60B54F721ACD878046FD248E911718662450EC843C717D2608A7B5CE4D7"
+        Exe = "DiskInfo64.exe"
+        License = "MIT (free, incl. commercial use)"
+        Homepage = "https://crystalmark.info/en/software/crystaldiskinfo/"
+    }
+    [ordered]@{
+        Key = "CrystalDiskMark"; Name = "CrystalDiskMark 9.0.3"; Category = "Disk speed"
+        Description = "Sequential/random read-write benchmark (DiskSpd based)"
+        Source = "Direct"; Package = "zip"; Version = "9.0.3"
+        Url = "https://sourceforge.net/projects/crystaldiskmark/files/9.0.3/CrystalDiskMark9_0_3.zip/download"
+        FileName = "CrystalDiskMark9_0_3.zip"; MinBytes = 2MB
+        Sha256 = "E0C1E76A8CA5DF524FFB83B4553CC8F27E539FEB3C2A692CC41189783C494B78"
+        Exe = "DiskMark64.exe"
+        License = "MIT (free, incl. commercial use)"
+        Homepage = "https://crystalmark.info/en/software/crystaldiskmark/"
+    }
+    [ordered]@{
+        Key = "LibreHardwareMonitor"; Name = "LibreHardwareMonitor"; Category = "Sensors"
+        Description = "Live temps, fan speeds, voltages, clocks, load (CPU/GPU/disk)"
+        Source = "GitHub"; Package = "zip"
+        GitHubRepo = "LibreHardwareMonitor/LibreHardwareMonitor"
+        AssetPattern = '^LibreHardwareMonitor\.zip$'; MinBytes = 3MB
+        Exe = "LibreHardwareMonitor.exe"
+        License = "MPL-2.0 (free, incl. commercial use)"
+        Homepage = "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor"
+        Note = "Run as Administrator for full sensor access. Needs .NET Framework 4.7.2+."
+    }
+    [ordered]@{
+        Key = "Prime95"; Name = "Prime95 30.19b20"; Category = "CPU/RAM stress"
+        Description = "Torture test for CPU, cache and RAM stability"
+        Source = "Direct"; Package = "zip"; Version = "30.19 build 20"
+        # Link and SHA-256 as published on https://www.mersenne.org/download/
+        Url = "https://download.mersenne.ca/gimps/v30/30.19/p95v3019b20.win64.zip"
+        FileName = "p95v3019b20.win64.zip"; MinBytes = 5MB
+        Sha256 = "D9475F2FF3F4A6A701ABC49A86A66126CB48ABD10BDA6FA87039D98FA8756BCA"
+        Exe = "prime95.exe"
+        License = "GIMPS EULA - free to use on computers you own or are authorized to run it on"
+        Homepage = "https://www.mersenne.org/download/"
+        Note = "On first launch choose 'Just Stress Testing'. Generates heavy CPU heat - watch temps."
+    }
+    [ordered]@{
+        Key = "BlueScreenView"; Name = "BlueScreenView (NirSoft)"; Category = "Crash analysis"
+        Description = "Reads minidumps: which driver caused each BSOD"
+        Source = "Direct"; Package = "zip"
+        Url = "https://www.nirsoft.net/utils/bluescreenview-x64.zip"
+        FileName = "bluescreenview-x64.zip"; MinBytes = 50KB
+        Exe = "BlueScreenView.exe"
+        License = "NirSoft freeware (free to use and redistribute unmodified, at no charge)"
+        Homepage = "https://www.nirsoft.net/utils/blue_screen_view.html"
+    }
+    # --- Browser only: vendor terms do not allow scripted download, or free use is non-commercial ---
+    [ordered]@{
+        Key = "CPUZ"; Name = "CPU-Z (CPUID)"; Category = "CPU/RAM info"
+        Description = "CPU, motherboard, memory/SPD details - opens download page"
+        Source = "Browser"; Package = "browser"; MinBytes = 0
+        Exe = "cpuz_x64.exe"
+        License = "Freeware; CPUID terms forbid automated requests to their site"
+        Homepage = "https://www.cpuid.com/softwares/cpu-z.html"
+        Note = "Download the ZIP (English) version and extract it into the folder shown below."
+    }
+    [ordered]@{
+        Key = "HWiNFO"; Name = "HWiNFO64"; Category = "Hardware info"
+        Description = "Full hardware inventory + sensors - opens download page"
+        Source = "Browser"; Package = "browser"; MinBytes = 0
+        Exe = "HWiNFO64.exe"
+        License = "Free version: commercial use only for a 14-day evaluation; Pro license required after"
+        Homepage = "https://www.hwinfo.com/download/"
+        Note = "Paid service work counts as commercial use. Download the Portable ZIP into the folder shown below."
+    }
+)
+
+function Get-ExtraToolEntry {
+    param([string]$Key)
+    return $script:ExtraToolCatalog | Where-Object { $_.Key -ieq $Key } | Select-Object -First 1
+}
+
+# Find the tool's main EXE under its folder; $null when not installed.
+function Get-ExtraToolExePath {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
+    $dir = Join-Path $ToolsRoot $Entry.Key
+    if (-not (Test-Path $dir)) { return $null }
+    $hit = Get-ChildItem -Path (Join-Path $dir $Entry.Exe) -ErrorAction SilentlyContinue |
+           Select-Object -First 1
+    if (-not $hit) {
+        # Some zips nest everything one folder down - look one level deeper.
+        $leaf = Split-Path -Leaf $Entry.Exe
+        $hit = Get-ChildItem -Path $dir -Filter $leaf -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+               Select-Object -First 1
+    }
+    if ($hit) { return $hit.FullName }
+    return $null
+}
+
+# Work out the download URL, file name, version and (if published) SHA-256.
+function Resolve-ExtraToolSource {
+    param([Parameter(Mandatory)]$Entry)
+
+    if ($Entry.Source -eq "GitHub") {
+        $api  = "https://api.github.com/repos/$($Entry.GitHubRepo)/releases/latest"
+        $json = Get-WebText -Url $api
+        if (-not $json) {
+            return [pscustomobject]@{ Ok = $false; Error = "Could not reach GitHub API ($api)" }
+        }
+        try { $rel = $json | ConvertFrom-Json -ErrorAction Stop }
+        catch { return [pscustomobject]@{ Ok = $false; Error = "GitHub API returned unreadable data" } }
+
+        $asset = $rel.assets | Where-Object { $_.name -match $Entry.AssetPattern } | Select-Object -First 1
+        if (-not $asset) {
+            return [pscustomobject]@{ Ok = $false; Error = "No release asset matching '$($Entry.AssetPattern)' in $($rel.tag_name)" }
+        }
+        $sha = $null
+        if ($asset.PSObject.Properties['digest'] -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $sha = $matches[1].ToUpperInvariant()
+        }
+        return [pscustomobject]@{
+            Ok = $true; Url = $asset.browser_download_url; FileName = $asset.name
+            Version = $rel.tag_name; Sha256 = $sha; HashSource = "GitHub release digest"
+        }
+    }
+
+    $pinned = $null
+    if ($Entry.Contains('Sha256') -and $Entry.Sha256) { $pinned = $Entry.Sha256.ToUpperInvariant() }
+    $ver = ""
+    if ($Entry.Contains('Version')) { $ver = $Entry.Version }
+    return [pscustomobject]@{
+        Ok = $true; Url = $Entry.Url; FileName = $Entry.FileName
+        Version = $ver; Sha256 = $pinned; HashSource = "pinned in catalog"
+    }
+}
+
+# Download, verify and unpack one catalog entry. Returns $true on success.
+function Install-ExtraTool {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
+
+    Write-Host ""
+    Write-Host "=== $($Entry.Name) ===" -ForegroundColor Cyan
+    Write-Host "  $($Entry.Description)" -ForegroundColor Gray
+    Write-Host "  License : $($Entry.License)" -ForegroundColor Gray
+    if ($Entry.Contains('Note') -and $Entry.Note) {
+        Write-Host "  NOTE    : $($Entry.Note)" -ForegroundColor Yellow
+    }
+
+    # Browser-only entries: open the official page, tell the tech where to save.
+    if ($Entry.Package -eq "browser") {
+        $dest = Join-Path $ToolsRoot $Entry.Key
+        if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+        Write-Host "  This tool can't be downloaded automatically - opening its official page." -ForegroundColor Yellow
+        Write-Host "  Save/extract it to: $dest" -ForegroundColor White
+        try { Start-Process $Entry.Homepage } catch { Write-Host "  Open manually: $($Entry.Homepage)" -ForegroundColor Yellow }
+        return $true
+    }
+
+    $src = Resolve-ExtraToolSource -Entry $Entry
+    if (-not $src.Ok) {
+        Write-Host "  ERROR: $($src.Error)" -ForegroundColor Red
+        Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
+        return $false
+    }
+    if ($src.Version) { Write-Host "  Version : $($src.Version)" -ForegroundColor Gray }
+    Write-Host "  URL     : $($src.Url)" -ForegroundColor Gray
+
+    $stageRoot = Join-Path $ToolsRoot "_downloads"
+    $dlFile    = Join-Path $stageRoot $src.FileName
+    $dl = Invoke-FileDownload -Url $src.Url -OutFile $dlFile -MinBytes $Entry.MinBytes
+    if (-not $dl.Success) {
+        Write-Host "  ERROR: All download methods failed. Last error: $($dl.Error)" -ForegroundColor Red
+        Write-Host "  If you are on a VPN with TLS inspection, disconnect it and retry." -ForegroundColor Yellow
+        Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
+        return $false
+    }
+
+    # --- SHA-256 -------------------------------------------------------------
+    $actualSha = (Get-FileHash -Path $dlFile -Algorithm SHA256).Hash.ToUpperInvariant()
+    $hashState = "not published - recorded only"
+    if ($src.Sha256) {
+        if ($actualSha -ne $src.Sha256) {
+            Write-Host "  ERROR: SHA-256 mismatch - file deleted" -ForegroundColor Red
+            Write-Host "    expected: $($src.Sha256) ($($src.HashSource))" -ForegroundColor Red
+            Write-Host "    actual  : $actualSha" -ForegroundColor Red
+            Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        $hashState = "verified ($($src.HashSource))"
+        Write-Host "  SHA-256 : OK - matches $($src.HashSource)" -ForegroundColor Green
+    } else {
+        Write-Host "  SHA-256 : $actualSha (vendor publishes no hash - recorded only)" -ForegroundColor DarkGray
+    }
+
+    # --- Unpack into a staging folder, then swap into place ------------------
+    $finalDir = Join-Path $ToolsRoot $Entry.Key
+    $newDir   = Join-Path $stageRoot "$($Entry.Key).new"
+    if (Test-Path $newDir) { Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $newDir -Force | Out-Null
+    try {
+        if ($Entry.Package -eq "zip") {
+            Expand-Archive -Path $dlFile -DestinationPath $newDir -Force -ErrorAction Stop
+        } else {
+            Copy-Item -Path $dlFile -Destination (Join-Path $newDir $src.FileName) -Force -ErrorAction Stop
+        }
+    } catch {
+        Write-Host "  ERROR: Could not unpack: $($_.Exception.Message)" -ForegroundColor Red
+        Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
+
+    # Main EXE must be present before we replace any existing copy.
+    $probe = @{ Key = (Split-Path -Leaf $newDir); Exe = $Entry.Exe }
+    $exe = Get-ExtraToolExePath -Entry $probe -ToolsRoot $stageRoot
+    if (-not $exe) {
+        Write-Host "  ERROR: $($Entry.Exe) not found in the package - layout may have changed" -ForegroundColor Red
+        Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
+        Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+
+    # --- Authenticode on the main EXE ----------------------------------------
+    $sigState = "not checked"
+    try {
+        $sig = Get-AuthenticodeSignature -FilePath $exe -ErrorAction Stop
+        switch ($sig.Status) {
+            "Valid" {
+                $subject = $sig.SignerCertificate.Subject
+                if ($Entry.Contains('Signer') -and $Entry.Signer -and ($subject -notmatch $Entry.Signer)) {
+                    $sigState = "valid but unexpected signer: $subject"
+                    Write-Host "  Signature: WARNING - valid, but signer is not the expected publisher" -ForegroundColor Yellow
+                    Write-Host "             $subject" -ForegroundColor Yellow
+                } else {
+                    $sigState = "valid: $subject"
+                    Write-Host "  Signature: OK - $subject" -ForegroundColor Green
+                }
+            }
+            "NotSigned" {
+                $sigState = "not signed"
+                Write-Host "  Signature: none (publisher does not sign this EXE)" -ForegroundColor DarkYellow
+            }
+            "HashMismatch" {
+                Write-Host "  ERROR: Signature HashMismatch - EXE has been altered. Removed." -ForegroundColor Red
+                Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
+                return $false
+            }
+            default {
+                $sigState = "status $($sig.Status)"
+                Write-Host "  Signature: WARNING - status $($sig.Status) ($($sig.StatusMessage))" -ForegroundColor Yellow
+            }
+        }
+    } catch {
+        $sigState = "check failed: $($_.Exception.Message)"
+        Write-Host "  Signature: could not be checked - $($_.Exception.Message)" -ForegroundColor DarkYellow
+    }
+
+    # --- Swap into place -----------------------------------------------------
+    try {
+        if (Test-Path $finalDir) { Remove-Item $finalDir -Recurse -Force -ErrorAction Stop }
+        Move-Item -Path $newDir -Destination $finalDir -ErrorAction Stop
+    } catch {
+        Write-Host "  ERROR: Could not replace $finalDir - is the tool still running? $($_.Exception.Message)" -ForegroundColor Red
+        Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+
+    $info = @(
+        "Tool      : $($Entry.Name)"
+        "Version   : $($src.Version)"
+        "Source    : $($src.Url)"
+        "Homepage  : $($Entry.Homepage)"
+        "License   : $($Entry.License)"
+        "Downloaded: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') via $($dl.Method)"
+        "SHA-256   : $actualSha ($hashState)"
+        "Signature : $sigState"
+    )
+    try { $info | Set-Content -Path (Join-Path $finalDir "SOURCE.txt") -Encoding ASCII } catch {}
+
+    $finalExe = Get-ExtraToolExePath -Entry $Entry -ToolsRoot $ToolsRoot
+    Write-Host "  SUCCESS: installed to $finalDir" -ForegroundColor Green
+    if ($finalExe) { Write-Host "  Run    : $finalExe" -ForegroundColor White }
+    return $true
+}
+
+# Print the catalog with install state.
+function Show-ExtraToolList {
+    param([Parameter(Mandatory)][string]$ToolsRoot)
+    $i = 0
+    foreach ($t in $script:ExtraToolCatalog) {
+        $i++
+        $exe = Get-ExtraToolExePath -Entry $t -ToolsRoot $ToolsRoot
+        $state = if ($exe) { "[OK]" } elseif ($t.Package -eq "browser") { "[WEB]" } else { "[  ]" }
+        $color = if ($exe) { "Green" } else { "Gray" }
+        Write-Host ("{0,2}. {1,-5} {2,-26} {3,-15} {4}" -f $i, $state, $t.Name, $t.Category, $t.Description) -ForegroundColor $color
+    }
+}
+
+# Install a list of entries, print a summary. Returns the number of failures.
+function Install-ExtraToolSet {
+    param([Parameter(Mandatory)][object[]]$Entries, [Parameter(Mandatory)][string]$ToolsRoot)
+    $ok = @(); $bad = @()
+    foreach ($e in $Entries) {
+        if (Install-ExtraTool -Entry $e -ToolsRoot $ToolsRoot) { $ok += $e.Name } else { $bad += $e.Name }
+    }
+    $stage = Join-Path $ToolsRoot "_downloads"
+    if ((Test-Path $stage) -and -not (Get-ChildItem $stage -Force -ErrorAction SilentlyContinue)) {
+        Remove-Item $stage -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host ""
+    Write-Host "----------------------------------------" -ForegroundColor Cyan
+    Write-Host "Installed: $($ok.Count)   Failed: $($bad.Count)" -ForegroundColor $(if ($bad.Count) { "Yellow" } else { "Green" })
+    if ($bad.Count) { Write-Host "Failed   : $($bad -join ', ')" -ForegroundColor Yellow }
+    return $bad.Count
+}
+
+# Interactive picker. Number = one tool, A = all, comma list (e.g. 1,3,5), Q = back.
+function Show-ExtraToolMenu {
+    param([Parameter(Mandatory)][string]$ToolsRoot)
+    if (-not (Test-Path $ToolsRoot)) { New-Item -ItemType Directory -Path $ToolsRoot -Force | Out-Null }
+    $empty = 0
+    while ($true) {
+        Clear-Host
+        Write-Host "========================================================" -ForegroundColor Cyan
+        Write-Host "   EXTRA TEST TOOLS - DOWNLOAD MANAGER (v$script:VERSION)" -ForegroundColor Cyan
+        Write-Host "========================================================" -ForegroundColor Cyan
+        Write-Host "Tools folder: $ToolsRoot" -ForegroundColor Gray
+        Write-Host "Portable builds from official sources; nothing is installed." -ForegroundColor DarkGray
+        Write-Host ""
+        Show-ExtraToolList -ToolsRoot $ToolsRoot
+        Write-Host ""
+        Write-Host " A. Download/update ALL automatic tools (skips browser-only entries)"
+        Write-Host " Q. Back"
+        Write-Host ""
+        $sel = Read-Host "Choose tool number(s) (e.g. 1 or 1,3), A or Q"
+        if (-not $sel) {
+            $empty++
+            if ($empty -ge 5) { return }
+            continue
+        }
+        $empty = 0
+        $sel = $sel.Trim()
+        if ($sel -ieq "Q") { return }
+
+        # Generic list, not "+=": catalog entries are dictionaries, and a list
+        # keeps each one as a single element.
+        $picked = New-Object System.Collections.Generic.List[object]
+        if ($sel -ieq "A") {
+            foreach ($t in $script:ExtraToolCatalog) { if ($t.Package -ne "browser") { $picked.Add($t) } }
+        } else {
+            foreach ($part in ($sel -split '[,\s]+' | Where-Object { $_ })) {
+                $n = 0
+                if ([int]::TryParse($part, [ref]$n) -and $n -ge 1 -and $n -le $script:ExtraToolCatalog.Count) {
+                    $picked.Add($script:ExtraToolCatalog[$n - 1])
+                } else {
+                    Write-Host "Ignoring invalid choice: $part" -ForegroundColor Red
+                }
+            }
+        }
+        if ($picked.Count) {
+            [void](Install-ExtraToolSet -Entries $picked.ToArray() -ToolsRoot $ToolsRoot)
+        }
+        $null = Read-Host "`nPress Enter"
+    }
+}
+
+# Entry point for -DownloadTool. Returns a process exit code.
+#   -DownloadTool Menu        interactive picker (used by the batch launcher)
+#   -DownloadTool List        print the catalog and install state
+#   -DownloadTool All         download everything
+#   -DownloadTool CPUZ,LibreHardwareMonitor   specific keys
+function Invoke-ExtraToolDownload {
+    param([Parameter(Mandatory)][string]$Selection, [Parameter(Mandatory)][string]$ToolsRoot)
+
+    if (-not (Test-Path $ToolsRoot)) { New-Item -ItemType Directory -Path $ToolsRoot -Force | Out-Null }
+    switch -Regex ($Selection.Trim()) {
+        '^(?i)menu$' { Show-ExtraToolMenu -ToolsRoot $ToolsRoot; return 0 }
+        '^(?i)list$' {
+            Show-ExtraToolList -ToolsRoot $ToolsRoot
+            Write-Host ""
+            Write-Host "Keys: $(($script:ExtraToolCatalog | ForEach-Object { $_.Key }) -join ', ')" -ForegroundColor Gray
+            return 0
+        }
+        '^(?i)all$' {
+            $auto  = @($script:ExtraToolCatalog | Where-Object { $_.Package -ne "browser" })
+            $fails = Install-ExtraToolSet -Entries $auto -ToolsRoot $ToolsRoot
+            if ($fails) { return 1 } else { return 0 }
+        }
+    }
+
+    $entries = New-Object System.Collections.Generic.List[object]
+    foreach ($k in ($Selection -split '[,\s]+' | Where-Object { $_ })) {
+        $e = Get-ExtraToolEntry -Key $k
+        if ($e) { $entries.Add($e) }
+        else {
+            Write-Host "Unknown tool key: $k" -ForegroundColor Red
+            Write-Host "Valid keys: $(($script:ExtraToolCatalog | ForEach-Object { $_.Key }) -join ', ')" -ForegroundColor Yellow
+            return 1
+        }
+    }
+    $fails = Install-ExtraToolSet -Entries $entries.ToArray() -ToolsRoot $ToolsRoot
+    if ($fails) { return 1 } else { return 0 }
 }
 
 # Menu
@@ -2994,6 +3512,7 @@ function Show-Menu {
     Write-Host "19. Malware/Threat Scan (Autoruns + Sigcheck + VirusTotal) $(if (-not $script:IsAdmin) {'[Admin recommended]'})" -ForegroundColor Magenta
     Write-Host "20. GUI Threat Analysis (Process Explorer / Autoruns)" -ForegroundColor Magenta
     Write-Host "21. Event Log Threat Audit (Defender/Services/PowerShell) $(if (-not $script:IsAdmin) {'[Admin recommended]'})" -ForegroundColor Magenta
+    Write-Host "22. Download Extra Test Tools (CrystalDiskInfo, CPU-Z, ...)" -ForegroundColor DarkCyan
     Write-Host "Q.  Quit"
     Write-Host ""
     Write-Host "Tests completed: $($script:TestResults.Count)" -ForegroundColor Gray
@@ -3002,7 +3521,7 @@ function Show-Menu {
 function Start-Menu {
     do {
         Show-Menu
-        $choice = Read-Host "`nSelect (1-21, 12a-c, Q)"
+        $choice = Read-Host "`nSelect (1-22, 12a-c, Q)"
         switch ($choice) {
             "1"  { Test-SystemInfo; Read-Host "`nPress Enter" }
             "2"  { Test-CPU; Read-Host "`nPress Enter" }
@@ -3056,6 +3575,7 @@ function Start-Menu {
             "19" { Test-MalwareScan; Read-Host "`nPress Enter" }
             "20" { Start-MalwareGUITools; Read-Host "`nPress Enter" }
             "21" { Test-EventLogThreats; Read-Host "`nPress Enter" }
+            "22" { Show-ExtraToolMenu -ToolsRoot (Join-Path $ScriptRoot "Tools") }
             "Q"  { return }
             "q"  { return }
             default { Write-Host "Invalid" -ForegroundColor Red; Start-Sleep 1 }
@@ -3072,6 +3592,14 @@ if ($MyInvocation.InvocationName -ne '.') {
         if (-not $DownloadDir) { $DownloadDir = Join-Path $ScriptRoot "Tools" }
         Invoke-GPUToolDownload -Tool $DownloadGPUTool -TargetDir $DownloadDir
         exit 0
+    }
+
+    # Download-only mode: Extra Test Tools (batch Main Menu Option 7, or scripted:
+    #   SystemTester.ps1 -DownloadTool All   /   -DownloadTool CrystalDiskInfo,CPUZ)
+    if ($DownloadTool) {
+        if (-not $DownloadDir) { $DownloadDir = Join-Path $ScriptRoot "Tools" }
+        $code = Invoke-ExtraToolDownload -Selection $DownloadTool -ToolsRoot $DownloadDir
+        exit $code
     }
 
     try {

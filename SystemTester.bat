@@ -10,7 +10,7 @@ setlocal enableextensions enabledelayedexpansion
 :: Constants
 set "MIN_ZIP_SIZE=10000000"
 set "DOWNLOAD_TIMEOUT_SEC=180"
-set "SCRIPT_VERSION=3.1"
+set "SCRIPT_VERSION=3.2"
 set "_EMPTY_INPUT=0"
 set "_NO_INPUT="
 if not defined ST_DEBUG set "ST_DEBUG=0"
@@ -159,11 +159,12 @@ echo 3. Fix PowerShell Execution Policy
 echo 4. Verify Tool Integrity (Signatures)
 echo 5. Download/Update Sysinternals Suite
 echo 6. GPU Testing Tools Manager
-echo 7. Help / Troubleshooting
-echo 8. Exit
+echo 7. Download Extra Test Tools (CrystalDiskInfo, CPU-Z, ...)
+echo 8. Help / Troubleshooting
+echo 9. Exit
 echo.
 echo --------------------------------------------------------
-call :PROMPT choice "Choose an option (1-8): "
+call :PROMPT choice "Choose an option (1-9): "
 if defined _NO_INPUT goto NO_INPUT
 
 if "!choice!"=="1" goto INTERACTIVE
@@ -172,8 +173,9 @@ if "!choice!"=="3" goto FIXPOLICY
 if "!choice!"=="4" goto VERIFY
 if "!choice!"=="5" goto DOWNLOAD
 if "!choice!"=="6" goto GPU_TOOLS
-if "!choice!"=="7" goto HELP
-if "!choice!"=="8" goto EXIT
+if "!choice!"=="7" goto EXTRA_TOOLS
+if "!choice!"=="8" goto HELP
+if "!choice!"=="9" goto EXIT
 
 echo Invalid choice. Try again.
 timeout /t 1 >nul
@@ -396,6 +398,28 @@ echo.
 echo TIP: Use Menu Option 4 to verify tool integrity
 echo.
 pause
+goto MENU
+
+:EXTRA_TOOLS
+:: Extra Test Tools download manager (v3.2). All logic lives in the PS1
+:: (Invoke-ExtraToolDownload) so no PowerShell code has to survive cmd.exe
+:: escaping. Tools land in %SCRIPT_DIR%\Tools\<ToolName>\ as portable builds.
+cls
+echo ========================================================
+echo        EXTRA TEST TOOLS - DOWNLOAD MANAGER
+echo ========================================================
+echo.
+echo Downloads portable builds of third-party test tools from
+echo their official sources into: %SCRIPT_DIR%\Tools\
+echo Each download is size-checked, SHA-256 verified where the
+echo publisher provides a hash, and signature-checked.
+echo.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_PS1%" -DownloadTool "Menu" -DownloadDir "%SCRIPT_DIR%\Tools"
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Extra Test Tools manager exited with an error.
+    pause
+)
 goto MENU
 
 :GPU_TOOLS
@@ -851,7 +875,16 @@ echo ========================================================
 echo         HELP / TROUBLESHOOTING GUIDE v%SCRIPT_VERSION%
 echo ========================================================
 echo.
-echo NEW IN v3:
+echo NEW IN v3.2:
+echo   - Extra Test Tools download manager ^(Main Menu Option 7, also PS
+echo     Menu Option 22^): portable CrystalDiskInfo, CrystalDiskMark, CPU-Z,
+echo     LibreHardwareMonitor and more, from official sources, into Tools\
+echo   - Each download is size-checked, SHA-256 verified where the publisher
+echo     provides a hash, and its main EXE signature-checked
+echo   - Scripted use: SystemTester.ps1 -DownloadTool All ^(or a tool key^)
+echo   - Help moved to Option 8, Exit to Option 9
+echo.
+echo PREVIOUS (v3.1):
 echo   - Threat scan is now self-aware: the Event Log audit no longer flags
 echo     its OWN PowerShell script blocks, and Defender detections that fire
 echo     on this tool's own content are separated from real external threats

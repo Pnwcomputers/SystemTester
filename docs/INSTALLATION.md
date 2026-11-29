@@ -99,6 +99,17 @@ Place downloaded tools in the `Tools\` subfolder next to `SystemTester.ps1`.
 
 ---
 
+## Optional Extra Test Tools
+
+Use batch launcher **Menu Option 7** (or PS menu option 22) to download portable builds of CrystalDiskInfo, CrystalDiskMark, LibreHardwareMonitor, Prime95 and BlueScreenView from their official sources. CPU-Z and HWiNFO64 open their download pages instead, because of their vendors' terms. Each tool goes into its own folder under `Tools\`.
+
+Unattended:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\SystemTester.ps1 -DownloadTool All
+```
+
+---
+
 ## Portable USB Deployment
 
 SystemTester is designed for USB deployment:
@@ -125,10 +136,15 @@ SystemTester/
 |   +-- psping.exe
 |   +-- autorunsc.exe
 |   +-- ... (60+ tools)
-+-- Tools/                   # GPU testing tools (optional)
++-- Tools/                   # Optional GPU and extra test tools
 |   +-- GPU-Z.exe
 |   +-- MSIAfterburnerSetup.zip
 |   +-- FurMark_Setup.exe
+|   +-- CrystalDiskInfo/     # Extra Test Tools (Menu Option 7), one folder each
+|   |   +-- DiskInfo64.exe
+|   |   +-- SOURCE.txt       # URL, version, SHA-256, signature result
+|   +-- LibreHardwareMonitor/
+|   +-- ...
 +-- Reports/                 # Auto-created on first report run
     +-- SystemTest_Clean_20260622_112034.txt
     +-- SystemTest_Detailed_20260622_112034.txt
