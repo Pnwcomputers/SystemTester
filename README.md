@@ -30,6 +30,7 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 * **Malware Triage Layer:** Automated signature checks, system-process masquerade detection, unsigned DLL scanning, and VirusTotal hash lookups.
 * **Event Log Threat Audit:** Native audit analyzing Defender history, security service crashes, event log clearing, and suspicious PowerShell execution.
 * **GUI Launcher Integration:** One-key launching of pre-configured Process Explorer and Autoruns instances with EULAs pre-accepted and threat filters enabled.
+* **Extra Test Tools Downloads:** Fetches portable disk, sensor, stress-test and BSOD tools from their official sources, with SHA-256 and signature checks (Main Menu Option 7).
 * **Self-Aware Detection Filtering:** Smart script block and path filtering prevents the toolkit from flagging its own execution during scans.
 
 ---
@@ -40,7 +41,7 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 
 | Option | Command | Description |
 | :--- | :--- | :--- |
-| **1** | Run Interactive Menu | Opens the primary PowerShell sub-menu (options 1–21) for targeted testing and threat triage. |
+| **1** | Run Interactive Menu | Opens the primary PowerShell sub-menu (options 1–22) for targeted testing and threat triage. |
 | **2** | Run ALL Tests Automatically | Launches the entire diagnostic suite sequentially in zero-touch automated mode. |
 | **3** | Fix PowerShell Execution Policy | Resolves local execution policy restrictions blocking PowerShell script execution. |
 | **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries to verify authenticity. |
