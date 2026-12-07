@@ -119,7 +119,7 @@ SystemTester is designed for USB deployment:
 3. Run `SystemTester.bat` directly from the USB
 4. Reports are saved to `<USB drive>\SystemTester\Reports\`
 
-The script auto-detects its own location and never writes outside its own directory tree.
+The script auto-detects its own location. Reports stay in the portable folder by default; explicit `-ReportDir` and `-DownloadDir` paths can place artifacts elsewhere.
 
 ---
 
@@ -146,13 +146,14 @@ SystemTester/
 |   +-- LibreHardwareMonitor/
 |   +-- ...
 +-- Reports/                 # Auto-created on first report run
-    +-- SystemTest_Clean_20260622_112034.txt
-    +-- SystemTest_Detailed_20260622_112034.txt
-    +-- energy-report.html
+    +-- SystemTest_Clean_<run-id>.txt
+    +-- SystemTest_Detailed_<run-id>.txt
+    +-- SystemTest_Checks_<run-id>.csv     # With -ExportCsv
+    +-- energy-report-<unique-id>.html    # If the elevated energy check succeeds
 ```
 
 ---
 
 ## Uninstall
 
-Delete the folder. SystemTester makes no registry changes, installs no services, and creates no files outside its own directory. Sysinternals tools may leave EULA acceptance entries in `HKCU\Software\Sysinternals\` — delete these manually if desired.
+Delete the toolkit folder and clean up any custom report or download destination separately. The toolkit installs no services. Sysinternals tools may leave EULA acceptance entries in `HKCU\Software\Sysinternals\`; delete these manually if desired.
