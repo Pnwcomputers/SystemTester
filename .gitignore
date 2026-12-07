@@ -21,6 +21,9 @@
 $RECYCLE.BIN/
 *.lnk
 
+# Cyberdeck API key config (contains private keys - never commit)
+Config/CyberdeckAPI.cfg
+
 # --- PowerShell / Development ---
 .history.ndjson
 __pycache__/

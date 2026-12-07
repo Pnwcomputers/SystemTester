@@ -3609,6 +3609,682 @@ function Invoke-ExtraToolDownload {
 }
 
 # Menu
+# ============================================================================
+# CYBERDECK SECURITY INTELLIGENCE APIs (new in v3.3)
+# Query security APIs for IPs, domains, file hashes, URLs, and email breach
+# data. API keys stored in Config\CyberdeckAPI.cfg (excluded from git).
+# Free/no-key APIs: ISC SANS, MalwareBazaar, THREATfox, GreyNoise community.
+# ============================================================================
+
+$script:CyberdeckCfgPath = Join-Path $ScriptRoot "Config\CyberdeckAPI.cfg"
+
+function Get-CyberdeckAPIKey {
+    param([string]$Service)
+    if (-not (Test-Path $script:CyberdeckCfgPath)) { return $null }
+    foreach ($line in (Get-Content $script:CyberdeckCfgPath -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*#' -or $line -notmatch '=') { continue }
+        $k, $v = $line -split '=', 2
+        if ($k.Trim() -ieq $Service) { return $v.Trim() }
+    }
+    return $null
+}
+
+function Set-CyberdeckAPIKey {
+    param([string]$Service, [string]$Key)
+    $cfgDir = Split-Path -Parent $script:CyberdeckCfgPath
+    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    $lines = @()
+    $found = $false
+    if (Test-Path $script:CyberdeckCfgPath) {
+        $lines = @(Get-Content $script:CyberdeckCfgPath -ErrorAction SilentlyContinue)
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*#' -or $lines[$i] -notmatch '=') { continue }
+            $k, $null = $lines[$i] -split '=', 2
+            if ($k.Trim() -ieq $Service) { $lines[$i] = "$Service=$Key"; $found = $true; break }
+        }
+    } else {
+        $lines += "# Cyberdeck Security API Keys - DO NOT COMMIT"
+    }
+    if (-not $found) { $lines += "$Service=$Key" }
+    $lines | Set-Content $script:CyberdeckCfgPath -Encoding UTF8
+    Write-Host "API key saved for: $Service" -ForegroundColor Green
+}
+
+# Generic REST helper: TLS setup, JSON parse, timeout.
+# Returns parsed object on success; throws on HTTP error.
+function Invoke-SecurityAPICall {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [string]$Method = "GET",
+        [hashtable]$Headers = @{},
+        [string]$JsonBody = $null,
+        [int]$TimeoutSec = 30
+    )
+    $prevProt = [Net.ServicePointManager]::SecurityProtocol
+    $prevProg = $ProgressPreference
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13 } catch {}
+        $params = @{ Uri=$Url; Method=$Method; TimeoutSec=$TimeoutSec; ErrorAction='Stop'; Headers=$Headers }
+        if ($JsonBody) { $params.Body = $JsonBody; $params.ContentType = "application/json" }
+        return Invoke-RestMethod @params
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $prevProt
+        $ProgressPreference = $prevProg
+    }
+}
+
+# ---- IP Intelligence -------------------------------------------------------
+
+function Invoke-ShodanLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "Shodan"
+    if (-not $key) { return "Shodan: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://api.shodan.io/shodan/host/$IP`?key=$key"
+        $out = @("Shodan: $IP")
+        if ($r.org)          { $out += "  Org: $($r.org)" }
+        if ($r.country_name) { $out += "  Country: $($r.country_name)" }
+        if ($r.isp)          { $out += "  ISP: $($r.isp)" }
+        if ($r.asn)          { $out += "  ASN: $($r.asn)" }
+        if ($r.ports)        { $out += "  Open Ports: $($r.ports -join ', ')" }
+        if ($r.tags)         { $out += "  Tags: $($r.tags -join ', ')" }
+        if ($r.vulns)        { $out += "  Vulns: $($r.vulns.PSObject.Properties.Name -join ', ')" }
+        return $out -join "`n"
+    } catch { return "Shodan: $($_.Exception.Message)" }
+}
+
+function Invoke-GreyNoiseLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "GreyNoise"
+    try {
+        $url = if ($key) { "https://api.greynoise.io/v2/noise/context/$IP" } else { "https://api.greynoise.io/v3/community/$IP" }
+        $headers = @{}; if ($key) { $headers["key"] = $key }
+        $r = Invoke-SecurityAPICall $url -Headers $headers
+        $out = @("GreyNoise: $IP")
+        if ($null -ne $r.noise)          { $out += "  Noise (scanner): $($r.noise)" }
+        if ($null -ne $r.riot)           { $out += "  RIOT (benign svc): $($r.riot)" }
+        if ($r.classification)           { $out += "  Classification: $($r.classification)" }
+        if ($r.name)                     { $out += "  Actor: $($r.name)" }
+        if ($r.tags -and $r.tags.Count)  { $out += "  Tags: $($r.tags -join ', ')" }
+        if ($r.first_seen)               { $out += "  First Seen: $($r.first_seen)" }
+        if ($r.last_seen)                { $out += "  Last Seen: $($r.last_seen)" }
+        return $out -join "`n"
+    } catch { return "GreyNoise: $($_.Exception.Message)" }
+}
+
+function Invoke-AbuseIPDBLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "AbuseIPDB"
+    if (-not $key) { return "AbuseIPDB: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://api.abuseipdb.com/api/v2/check?ipAddress=$IP&maxAgeInDays=90" -Headers @{ Key=$key; Accept="application/json" }
+        $d = $r.data
+        $out = @("AbuseIPDB: $IP")
+        $out += "  Abuse Confidence: $($d.abuseConfidenceScore)%"
+        $out += "  Total Reports: $($d.totalReports)"
+        $out += "  ISP: $($d.isp)"
+        $out += "  Usage Type: $($d.usageType)"
+        $out += "  Country: $($d.countryCode)"
+        if ($d.isWhitelisted) { $out += "  Whitelisted: YES" }
+        return $out -join "`n"
+    } catch { return "AbuseIPDB: $($_.Exception.Message)" }
+}
+
+function Invoke-CriminalIPLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "CriminalIP"
+    if (-not $key) { return "Criminal IP: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://api.criminalip.io/v1/asset/ip/summary?ip=$IP" -Headers @{ "x-api-key"=$key }
+        $out = @("Criminal IP: $IP")
+        if ($r.score) { $out += "  Score: $($r.score.inbound)/100 inbound, $($r.score.outbound)/100 outbound" }
+        if ($r.issues) {
+            $i = $r.issues
+            $flags = @()
+            if ($i.is_vpn)    { $flags += "VPN" }
+            if ($i.is_tor)    { $flags += "TOR" }
+            if ($i.is_proxy)  { $flags += "Proxy" }
+            if ($i.is_hosting){ $flags += "Hosting" }
+            if ($flags)       { $out += "  Flags: $($flags -join ', ')" }
+        }
+        return $out -join "`n"
+    } catch { return "Criminal IP: $($_.Exception.Message)" }
+}
+
+function Invoke-IPInfoLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "IPInfo"
+    $url = if ($key) { "https://ipinfo.io/$IP`?token=$key" } else { "https://ipinfo.io/$IP" }
+    try {
+        $r = Invoke-SecurityAPICall $url
+        $out = @("IPInfo: $IP")
+        if ($r.hostname) { $out += "  Hostname: $($r.hostname)" }
+        if ($r.city)     { $out += "  Location: $($r.city), $($r.region), $($r.country)" }
+        if ($r.org)      { $out += "  Org/ASN: $($r.org)" }
+        if ($r.timezone) { $out += "  Timezone: $($r.timezone)" }
+        return $out -join "`n"
+    } catch { return "IPInfo: $($_.Exception.Message)" }
+}
+
+function Invoke-IPQualityScoreLookup {
+    param([string]$IP)
+    $key = Get-CyberdeckAPIKey "IPQualityScore"
+    if (-not $key) { return "IPQualityScore: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://ipqualityscore.com/api/json/ip/$key/$IP"
+        $out = @("IPQualityScore: $IP")
+        if ($null -ne $r.fraud_score) { $out += "  Fraud Score: $($r.fraud_score)/100" }
+        if ($null -ne $r.proxy)       { $out += "  Proxy: $($r.proxy)" }
+        if ($null -ne $r.vpn)         { $out += "  VPN: $($r.vpn)" }
+        if ($null -ne $r.tor)         { $out += "  TOR: $($r.tor)" }
+        if ($null -ne $r.bot_status)  { $out += "  Bot: $($r.bot_status)" }
+        if ($r.ISP)                   { $out += "  ISP: $($r.ISP)" }
+        if ($r.country_code)          { $out += "  Country: $($r.country_code)" }
+        return $out -join "`n"
+    } catch { return "IPQualityScore: $($_.Exception.Message)" }
+}
+
+function Invoke-ISCSANSLookup {
+    param([string]$IP)
+    try {
+        $r = Invoke-SecurityAPICall "https://isc.sans.edu/api/ip/$IP`?json"
+        $out = @("ISC SANS: $IP")
+        $d = $r.ip
+        if ($d.count)  { $out += "  Attack Reports: $($d.count)" }
+        if ($d.attacks){ $out += "  Attack Types: $($d.attacks)" }
+        if ($d.maxdate){ $out += "  Last Seen: $($d.maxdate)" }
+        if ($d.as)     { $out += "  AS: $($d.as) $($d.asname)" }
+        if ($d.network){ $out += "  Network: $($d.network)" }
+        $cnt = [int]$d.count
+        $out += if ($cnt -gt 0) { "  STATUS: IP has $cnt report(s) in SANS honeypot network" } else { "  No reports in SANS honeypot network" }
+        return $out -join "`n"
+    } catch { return "ISC SANS: $($_.Exception.Message)" }
+}
+
+function Invoke-OTXLookup {
+    param([string]$Target, [string]$Type = "IPv4")
+    $key = Get-CyberdeckAPIKey "OTX"
+    $headers = @{}; if ($key) { $headers["X-OTX-API-KEY"] = $key }
+    try {
+        $r = Invoke-SecurityAPICall "https://otx.alienvault.com/api/v1/indicators/$Type/$Target/general" -Headers $headers
+        $out = @("OTX AlienVault ($Type): $Target")
+        if ($r.pulse_info) {
+            $pi = $r.pulse_info
+            $out += "  Threat Pulses: $($pi.count)"
+            if ($pi.pulses -and $pi.pulses.Count -gt 0) {
+                $pi.pulses | Select-Object -First 5 | ForEach-Object {
+                    $out += "    - $($_.name) [$($_.created)]"
+                }
+            }
+        }
+        if ($r.reputation) { $out += "  Reputation Score: $($r.reputation)" }
+        return $out -join "`n"
+    } catch { return "OTX: $($_.Exception.Message)" }
+}
+
+# ---- Domain Intelligence ---------------------------------------------------
+
+function Invoke-SecurityTrailsLookup {
+    param([string]$Domain)
+    $key = Get-CyberdeckAPIKey "SecurityTrails"
+    if (-not $key) { return "SecurityTrails: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://api.securitytrails.com/v1/domain/$Domain" -Headers @{ APIKEY=$key }
+        $out = @("SecurityTrails: $Domain")
+        if ($r.current_dns) {
+            $dns = $r.current_dns
+            if ($dns.a   -and $dns.a.values)  { $out += "  A Records: $(($dns.a.values  | ForEach-Object { $_.ip }) -join ', ')" }
+            if ($dns.mx  -and $dns.mx.values) { $out += "  MX Records: $(($dns.mx.values | ForEach-Object { $_.hostname }) -join ', ')" }
+            if ($dns.ns  -and $dns.ns.values) { $out += "  NS Records: $(($dns.ns.values | ForEach-Object { $_.nameserver }) -join ', ')" }
+        }
+        if ($r.alexa_rank) { $out += "  Alexa Rank: $($r.alexa_rank)" }
+        return $out -join "`n"
+    } catch { return "SecurityTrails: $($_.Exception.Message)" }
+}
+
+function Invoke-WhoisXMLLookup {
+    param([string]$Domain)
+    $key = Get-CyberdeckAPIKey "WhoisXML"
+    if (-not $key) { return "WhoisXML: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://www.whoisxmlapi.com/whoisserver/WhoisService?apiKey=$key&domainName=$Domain&outputFormat=JSON"
+        $out = @("WhoisXML: $Domain")
+        $w = $r.WhoisRecord
+        if ($w) {
+            if ($w.registrarName)       { $out += "  Registrar: $($w.registrarName)" }
+            if ($w.createdDate)         { $out += "  Created: $($w.createdDate)" }
+            if ($w.expiresDate)         { $out += "  Expires: $($w.expiresDate)" }
+            if ($w.registrantContact -and $w.registrantContact.organization) {
+                $out += "  Registrant: $($w.registrantContact.organization) [$($w.registrantContact.country)]"
+            }
+            if ($w.nameServers -and $w.nameServers.hostNames) {
+                $out += "  Nameservers: $($w.nameServers.hostNames -join ', ')"
+            }
+        }
+        return $out -join "`n"
+    } catch { return "WhoisXML: $($_.Exception.Message)" }
+}
+
+function Invoke-ViewDNSLookup {
+    param([string]$Domain)
+    $key = Get-CyberdeckAPIKey "ViewDNS"
+    if (-not $key) { return "ViewDNS: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://api.viewdns.info/iphistory/?domain=$Domain&apikey=$key&output=json"
+        $out = @("ViewDNS IP History: $Domain")
+        if ($r.response -and $r.response.records -and $r.response.records.Count) {
+            $r.response.records | Select-Object -First 10 | ForEach-Object {
+                $out += "  $($_.ip.PadRight(18)) Owner: $($_.owner) | Location: $($_.location) | Last: $($_.lastseen)"
+            }
+        } else { $out += "  No historical IP records found" }
+        return $out -join "`n"
+    } catch { return "ViewDNS: $($_.Exception.Message)" }
+}
+
+# ---- Hash / Malware Analysis -----------------------------------------------
+
+function Invoke-VirusTotalHashLookup {
+    param([string]$Hash)
+    $key = Get-CyberdeckAPIKey "VirusTotal"
+    if (-not $key) { return "VirusTotal: No API key configured (option K to add)" }
+    try {
+        $r = Invoke-SecurityAPICall "https://www.virustotal.com/api/v3/files/$Hash" -Headers @{ "x-apikey"=$key }
+        $out = @("VirusTotal: $Hash")
+        $a = $r.data.attributes
+        if ($a) {
+            if ($a.last_analysis_stats) {
+                $s = $a.last_analysis_stats
+                $total = [int]$s.malicious + [int]$s.undetected + [int]$s.suspicious + [int]$s.harmless
+                $out += "  Detections: $($s.malicious)/$total"
+                if ([int]$s.malicious -gt 0) { $out += "  STATUS: MALICIOUS" }
+            }
+            if ($a.meaningful_name)  { $out += "  Name: $($a.meaningful_name)" }
+            if ($a.type_description) { $out += "  Type: $($a.type_description)" }
+            if ($a.size)             { $out += "  Size: $([math]::Round($a.size/1KB,1)) KB" }
+        }
+        return $out -join "`n"
+    } catch { return "VirusTotal: $($_.Exception.Message)" }
+}
+
+function Invoke-MalwareBazaarLookup {
+    param([string]$Hash)
+    try {
+        $body = '{"query":"get_info","hash":"' + $Hash + '"}'
+        $r = Invoke-SecurityAPICall "https://mb-api.abuse.ch/api/v1/" -Method "POST" -JsonBody $body
+        $out = @("MalwareBazaar: $Hash")
+        if ($r.query_status -eq "ok" -and $r.data -and $r.data.Count -gt 0) {
+            $d = $r.data[0]
+            $out += "  STATUS: FOUND IN MALWARE DATABASE"
+            if ($d.file_name)  { $out += "  Filename: $($d.file_name)" }
+            if ($d.file_type)  { $out += "  Type: $($d.file_type)" }
+            if ($d.signature)  { $out += "  Signature: $($d.signature)" }
+            if ($d.tags)       { $out += "  Tags: $($d.tags -join ', ')" }
+            if ($d.first_seen) { $out += "  First Seen: $($d.first_seen)" }
+        } elseif ($r.query_status -eq "hash_not_found") {
+            $out += "  Not found in MalwareBazaar database"
+        } else { $out += "  Status: $($r.query_status)" }
+        return $out -join "`n"
+    } catch { return "MalwareBazaar: $($_.Exception.Message)" }
+}
+
+function Invoke-THREATfoxLookup {
+    param([string]$IOC)
+    try {
+        $body = '{"query":"search_ioc","search_term":"' + $IOC + '"}'
+        $r = Invoke-SecurityAPICall "https://threatfox-api.abuse.ch/api/v1/" -Method "POST" -JsonBody $body
+        $out = @("THREATfox: $IOC")
+        if ($r.query_status -eq "ok" -and $r.data -and $r.data.Count -gt 0) {
+            $out += "  Found $($r.data.Count) entry/entries:"
+            $r.data | Select-Object -First 5 | ForEach-Object {
+                $out += "  - IOC: $($_.ioc) | Type: $($_.ioc_type) | Malware: $($_.malware) | Confidence: $($_.confidence_level)%"
+            }
+        } elseif ($r.query_status -eq "no_result") {
+            $out += "  Not found in THREATfox database"
+        } else { $out += "  Status: $($r.query_status)" }
+        return $out -join "`n"
+    } catch { return "THREATfox: $($_.Exception.Message)" }
+}
+
+# ---- URL / Phishing Analysis -----------------------------------------------
+
+function Invoke-URLScanLookup {
+    param([string]$Target)
+    $key = Get-CyberdeckAPIKey "URLScan"
+    try {
+        $headers = @{}; if ($key) { $headers["API-Key"] = $key }
+        $r = Invoke-SecurityAPICall "https://urlscan.io/api/v1/search/?q=domain:$Target&size=5" -Headers $headers
+        $out = @("URLScan.io: $Target")
+        if ($r.results -and $r.results.Count -gt 0) {
+            $out += "  Found $($r.total) historical scan(s):"
+            $r.results | Select-Object -First 5 | ForEach-Object {
+                $verdict = if ($_.verdicts.overall.malicious) { " [MALICIOUS]" } else { "" }
+                $out += "  - [$($_.task.time)] $($_.page.url)$verdict"
+            }
+        } else { $out += "  No scans found for this target" }
+        return $out -join "`n"
+    } catch { return "URLScan: $($_.Exception.Message)" }
+}
+
+function Invoke-URLScanSubmit {
+    param([string]$Url)
+    $key = Get-CyberdeckAPIKey "URLScan"
+    if (-not $key) { return "URLScan submit: No API key configured (option K to add)" }
+    try {
+        $body = '{"url":"' + $Url + '","visibility":"private"}'
+        $r = Invoke-SecurityAPICall "https://urlscan.io/api/v1/scan/" -Method "POST" -JsonBody $body -Headers @{ "API-Key"=$key }
+        return "URLScan submitted: $Url`n  Scan ID: $($r.uuid)`n  Results (60s): $($r.result)"
+    } catch { return "URLScan submit: $($_.Exception.Message)" }
+}
+
+function Invoke-PhishStatsLookup {
+    param([string]$Target)
+    try {
+        $r = Invoke-SecurityAPICall "https://phishstats.info/phishscore.json?ip=$Target"
+        $out = @("PhishStats: $Target")
+        if ($r -is [array] -and $r.Count -gt 0) {
+            $out += "  Found $($r.Count) phishing record(s):"
+            $r | Select-Object -First 5 | ForEach-Object {
+                $out += "  - Score: $($_.score) | URL: $($_.url) | Date: $($_.date)"
+            }
+        } else { $out += "  No phishing records found" }
+        return $out -join "`n"
+    } catch { return "PhishStats: $($_.Exception.Message)" }
+}
+
+# ---- Breach / OSINT --------------------------------------------------------
+
+function Invoke-HaveIBeenPwnedLookup {
+    param([string]$Email)
+    $key = Get-CyberdeckAPIKey "HIBP"
+    if (-not $key) { return "HaveIBeenPwned: No API key configured (option K to add)`n  Get key at: https://haveibeenpwned.com/API/Key" }
+    try {
+        $r = Invoke-SecurityAPICall "https://haveibeenpwned.com/api/v3/breachedaccount/$Email" -Headers @{ "hibp-api-key"=$key; "user-agent"="PNWC-SystemTester" }
+        $out = @("HaveIBeenPwned: $Email")
+        if ($r -and $r.Count -gt 0) {
+            $out += "  FOUND IN $($r.Count) BREACH(ES):"
+            $r | ForEach-Object { $out += "  - $($_.Name) ($($_.BreachDate)) -- $($_.DataClasses -join ', ')" }
+        } else { $out += "  Not found in any known breaches" }
+        return $out -join "`n"
+    } catch {
+        if ($_.Exception.Message -match "404") { return "HaveIBeenPwned: $Email -- No breaches found" }
+        return "HaveIBeenPwned: $($_.Exception.Message)"
+    }
+}
+
+function Invoke-PulsediveLookup {
+    param([string]$IOC)
+    $key = Get-CyberdeckAPIKey "Pulsedive"
+    $url = if ($key) { "https://pulsedive.com/api/info.php?ioc=$IOC&key=$key" } else { "https://pulsedive.com/api/info.php?ioc=$IOC" }
+    try {
+        $r = Invoke-SecurityAPICall $url
+        $out = @("Pulsedive: $IOC")
+        if ($r.iid) {
+            if ($r.risk)    { $out += "  Risk: $($r.risk)" }
+            if ($r.type)    { $out += "  Type: $($r.type)" }
+            if ($r.threats) { $out += "  Threat Count: $($r.threats.Count)" }
+            if ($r.feeds)   { $out += "  Feed Count: $($r.feeds.Count)" }
+        } else { $out += "  Not found in Pulsedive" }
+        return $out -join "`n"
+    } catch { return "Pulsedive: $($_.Exception.Message)" }
+}
+
+# ---- Key Management UI -----------------------------------------------------
+
+function Show-CyberdeckAPIKeyManager {
+    Clear-Host
+    Write-Host "==========================================" -ForegroundColor Cyan
+    Write-Host "  CYBERDECK API KEY MANAGER" -ForegroundColor Cyan
+    Write-Host "==========================================" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "Config: $script:CyberdeckCfgPath" -ForegroundColor DarkGray
+    Write-Host ""
+
+    $services = @(
+        @{ Name="Shodan";          Free="Paid (free tier)"  }
+        @{ Name="VirusTotal";      Free="Free tier"         }
+        @{ Name="GreyNoise";       Free="Community free"    }
+        @{ Name="AbuseIPDB";       Free="Free tier"         }
+        @{ Name="CriminalIP";      Free="Free tier"         }
+        @{ Name="IPInfo";          Free="Free tier (50k/mo)"}
+        @{ Name="IPQualityScore";  Free="Free tier"         }
+        @{ Name="OTX";             Free="Free"              }
+        @{ Name="SecurityTrails";  Free="Free tier"         }
+        @{ Name="WhoisXML";        Free="Free tier"         }
+        @{ Name="ViewDNS";         Free="Paid"              }
+        @{ Name="URLScan";         Free="Free tier"         }
+        @{ Name="HIBP";            Free="Paid ($3.50/mo)"   }
+        @{ Name="Pulsedive";       Free="Free (no key ok)"  }
+    )
+
+    Write-Host "Service             Status                     Free/Paid" -ForegroundColor White
+    Write-Host ("-" * 60) -ForegroundColor DarkGray
+    foreach ($svc in $services) {
+        $k = Get-CyberdeckAPIKey $svc.Name
+        $status = if ($k) { "[SET] $($k.Substring(0,[math]::Min(6,$k.Length)))..." } else { "[NOT SET]" }
+        $color  = if ($k) { "Green" } else { "DarkGray" }
+        Write-Host ("  $($svc.Name.PadRight(20)) $($status.PadRight(27)) $($svc.Free)") -ForegroundColor $color
+    }
+    Write-Host ""
+    Write-Host "Free-tier APIs with no key: ISC SANS, MalwareBazaar, THREATfox" -ForegroundColor DarkCyan
+    Write-Host ""
+    Write-Host "Enter service name to add/update key (e.g. 'Shodan'), or Enter to go back:" -NoNewline
+    $svc = Read-Host " "
+    if (-not $svc) { return }
+    Write-Host "Enter API key for '$svc' (input is not masked):" -NoNewline
+    $apiKey = Read-Host " "
+    if ($apiKey) { Set-CyberdeckAPIKey $svc $apiKey }
+}
+
+# ---- Query Functions -------------------------------------------------------
+
+function Invoke-CyberdeckIPQuery {
+    param([string]$IP)
+    Write-Host "`n--- IP: $IP ---" -ForegroundColor Cyan
+    Write-Host "1.Shodan  2.GreyNoise  3.AbuseIPDB  4.Criminal IP  5.IPInfo  6.IPQualityScore  7.ISC SANS  8.OTX  A.All" -ForegroundColor White
+    $sel = Read-Host "Selection"
+    $allKeys = @("1","2","3","4","5","6","7","8")
+    $selected = if ($sel -ieq "A") { $allKeys } else { $sel -split '[,\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+    $allOut = @()
+    foreach ($k in $selected) {
+        $result = switch ($k) {
+            "1" { Write-Host "  Shodan..." -ForegroundColor Yellow;         Invoke-ShodanLookup $IP }
+            "2" { Write-Host "  GreyNoise..." -ForegroundColor Yellow;      Invoke-GreyNoiseLookup $IP }
+            "3" { Write-Host "  AbuseIPDB..." -ForegroundColor Yellow;      Invoke-AbuseIPDBLookup $IP }
+            "4" { Write-Host "  Criminal IP..." -ForegroundColor Yellow;    Invoke-CriminalIPLookup $IP }
+            "5" { Write-Host "  IPInfo..." -ForegroundColor Yellow;         Invoke-IPInfoLookup $IP }
+            "6" { Write-Host "  IPQualityScore..." -ForegroundColor Yellow; Invoke-IPQualityScoreLookup $IP }
+            "7" { Write-Host "  ISC SANS..." -ForegroundColor Yellow;       Invoke-ISCSANSLookup $IP }
+            "8" { Write-Host "  OTX..." -ForegroundColor Yellow;            Invoke-OTXLookup $IP "IPv4" }
+        }
+        if ($result) { Write-Host $result; Write-Host ""; $allOut += $result }
+    }
+    if ($allOut) {
+        $script:TestResults += @{ Tool="CyberdeckAPI-IP"; Description="IP Intelligence: $IP"; Status="SUCCESS"; Output=($allOut -join "`n`n"); Duration=0 }
+    }
+}
+
+function Invoke-CyberdeckDomainQuery {
+    param([string]$Domain)
+    Write-Host "`n--- Domain: $Domain ---" -ForegroundColor Cyan
+    Write-Host "1.SecurityTrails  2.WhoisXML  3.ViewDNS  4.URLScan  5.OTX  6.THREATfox  A.All" -ForegroundColor White
+    $sel = Read-Host "Selection"
+    $allKeys = @("1","2","3","4","5","6")
+    $selected = if ($sel -ieq "A") { $allKeys } else { $sel -split '[,\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+    $allOut = @()
+    foreach ($k in $selected) {
+        $result = switch ($k) {
+            "1" { Write-Host "  SecurityTrails..." -ForegroundColor Yellow; Invoke-SecurityTrailsLookup $Domain }
+            "2" { Write-Host "  WhoisXML..." -ForegroundColor Yellow;       Invoke-WhoisXMLLookup $Domain }
+            "3" { Write-Host "  ViewDNS..." -ForegroundColor Yellow;        Invoke-ViewDNSLookup $Domain }
+            "4" { Write-Host "  URLScan..." -ForegroundColor Yellow;        Invoke-URLScanLookup $Domain }
+            "5" { Write-Host "  OTX..." -ForegroundColor Yellow;            Invoke-OTXLookup $Domain "domain" }
+            "6" { Write-Host "  THREATfox..." -ForegroundColor Yellow;      Invoke-THREATfoxLookup $Domain }
+        }
+        if ($result) { Write-Host $result; Write-Host ""; $allOut += $result }
+    }
+    if ($allOut) {
+        $script:TestResults += @{ Tool="CyberdeckAPI-Domain"; Description="Domain Intelligence: $Domain"; Status="SUCCESS"; Output=($allOut -join "`n`n"); Duration=0 }
+    }
+}
+
+function Invoke-CyberdeckHashQuery {
+    param([string]$Hash)
+    Write-Host "`n--- Hash: $Hash ---" -ForegroundColor Cyan
+    Write-Host "1.VirusTotal  2.MalwareBazaar  3.THREATfox  A.All" -ForegroundColor White
+    $sel = Read-Host "Selection"
+    $allKeys = @("1","2","3")
+    $selected = if ($sel -ieq "A") { $allKeys } else { $sel -split '[,\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+    $allOut = @()
+    foreach ($k in $selected) {
+        $result = switch ($k) {
+            "1" { Write-Host "  VirusTotal..." -ForegroundColor Yellow;    Invoke-VirusTotalHashLookup $Hash }
+            "2" { Write-Host "  MalwareBazaar..." -ForegroundColor Yellow; Invoke-MalwareBazaarLookup $Hash }
+            "3" { Write-Host "  THREATfox..." -ForegroundColor Yellow;     Invoke-THREATfoxLookup $Hash }
+        }
+        if ($result) { Write-Host $result; Write-Host ""; $allOut += $result }
+    }
+    if ($allOut) {
+        $script:TestResults += @{ Tool="CyberdeckAPI-Hash"; Description="Hash/Malware Analysis: $Hash"; Status="SUCCESS"; Output=($allOut -join "`n`n"); Duration=0 }
+    }
+}
+
+function Invoke-CyberdeckURLQuery {
+    param([string]$Target)
+    Write-Host "`n--- URL/Domain: $Target ---" -ForegroundColor Cyan
+    Write-Host "1.URLScan Search  2.URLScan Submit  3.PhishStats  4.VirusTotal  5.THREATfox  A.All" -ForegroundColor White
+    $sel = Read-Host "Selection"
+    $allKeys = @("1","3","4","5")
+    $selected = if ($sel -ieq "A") { $allKeys } else { $sel -split '[,\s]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+    $allOut = @()
+    foreach ($k in $selected) {
+        $result = switch ($k) {
+            "1" { Write-Host "  URLScan search..." -ForegroundColor Yellow;  Invoke-URLScanLookup $Target }
+            "2" { Write-Host "  URLScan submit..." -ForegroundColor Yellow;  Invoke-URLScanSubmit $Target }
+            "3" { Write-Host "  PhishStats..." -ForegroundColor Yellow;      Invoke-PhishStatsLookup $Target }
+            "4" { Write-Host "  VirusTotal URL..." -ForegroundColor Yellow;
+                  $key = Get-CyberdeckAPIKey "VirusTotal"
+                  if ($key) {
+                      $b64url = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Target)).TrimEnd('=').Replace('+','-').Replace('/','_')
+                      Invoke-VirusTotalHashLookup $b64url
+                  } else { "VirusTotal: No API key configured (option K to add)" } }
+            "5" { Write-Host "  THREATfox..." -ForegroundColor Yellow;       Invoke-THREATfoxLookup $Target }
+        }
+        if ($result) { Write-Host $result; Write-Host ""; $allOut += $result }
+    }
+    if ($allOut) {
+        $script:TestResults += @{ Tool="CyberdeckAPI-URL"; Description="URL/Phishing Analysis: $Target"; Status="SUCCESS"; Output=($allOut -join "`n`n"); Duration=0 }
+    }
+}
+
+# Auto-detect IOC type and dispatch to the right query function
+function Invoke-CyberdeckAutoQuery {
+    param([string]$IOC)
+    if ($IOC -match '^\d{1,3}(\.\d{1,3}){3}$') {
+        Invoke-CyberdeckIPQuery $IOC
+    } elseif ($IOC -match '^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$') {
+        Invoke-CyberdeckHashQuery $IOC
+    } elseif ($IOC -match '^https?://') {
+        Invoke-CyberdeckURLQuery $IOC
+    } elseif ($IOC -match '^[^@\s]+\.[a-zA-Z]{2,}$') {
+        Write-Host "Detected as domain. Use option 2 for domain queries or 4 for URL queries." -ForegroundColor Yellow
+        Invoke-CyberdeckDomainQuery $IOC
+    } else {
+        Write-Host "Cannot auto-detect IOC type for: $IOC" -ForegroundColor Yellow
+        Write-Host "Use options 1-5 to specify the type manually." -ForegroundColor Yellow
+    }
+}
+
+# ---- Main Cyberdeck Menu ---------------------------------------------------
+
+function Show-CyberdeckAPIMenu {
+    do {
+        Clear-Host
+        Write-Host "===============================================" -ForegroundColor Cyan
+        Write-Host "  CYBERDECK SECURITY INTELLIGENCE APIs" -ForegroundColor Cyan
+        Write-Host "===============================================" -ForegroundColor Cyan
+        Write-Host ""
+        Write-Host "  1. IP Address Lookup" -ForegroundColor Yellow
+        Write-Host "     Shodan / GreyNoise / AbuseIPDB / Criminal IP" -ForegroundColor DarkGray
+        Write-Host "     IPInfo / IPQualityScore / ISC SANS / OTX" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  2. Domain Intelligence" -ForegroundColor Yellow
+        Write-Host "     SecurityTrails / WhoisXML / ViewDNS / URLScan / OTX / THREATfox" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  3. File Hash Analysis" -ForegroundColor Yellow
+        Write-Host "     VirusTotal / MalwareBazaar (free) / THREATfox (free)" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  4. URL / Phishing Check" -ForegroundColor Yellow
+        Write-Host "     URLScan.io / PhishStats (free) / VirusTotal / THREATfox" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  5. Email Breach Check" -ForegroundColor Yellow
+        Write-Host "     HaveIBeenPwned" -ForegroundColor DarkGray
+        Write-Host ""
+        Write-Host "  6. Threat Intel Lookup (Pulsedive / THREATfox)" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "  7. Auto-detect IOC type and query" -ForegroundColor Cyan
+        Write-Host ""
+        Write-Host "  K. Manage API Keys" -ForegroundColor DarkCyan
+        Write-Host "  B. Back to Main Menu" -ForegroundColor Gray
+        Write-Host ""
+
+        $cfgExists = Test-Path $script:CyberdeckCfgPath
+        $keyCount = 0
+        if ($cfgExists) {
+            $keyCount = @(Get-Content $script:CyberdeckCfgPath | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' }).Count
+        }
+        $keyColor = if ($keyCount -gt 0) { "Green" } else { "Yellow" }
+        Write-Host "  API Keys Configured: $keyCount  |  Results collected: $($script:TestResults.Count)" -ForegroundColor $keyColor
+        Write-Host ""
+
+        $choice = Read-Host "Select (1-7, K, B)"
+        switch ($choice) {
+            "1" {
+                $ip = Read-Host "Enter IP address"
+                if ($ip) { Invoke-CyberdeckIPQuery $ip; Read-Host "`nPress Enter" }
+            }
+            "2" {
+                $domain = Read-Host "Enter domain (e.g. example.com)"
+                if ($domain) { Invoke-CyberdeckDomainQuery $domain; Read-Host "`nPress Enter" }
+            }
+            "3" {
+                $hash = Read-Host "Enter MD5/SHA1/SHA256 hash"
+                if ($hash) { Invoke-CyberdeckHashQuery $hash; Read-Host "`nPress Enter" }
+            }
+            "4" {
+                $url = Read-Host "Enter URL or domain"
+                if ($url) { Invoke-CyberdeckURLQuery $url; Read-Host "`nPress Enter" }
+            }
+            "5" {
+                $email = Read-Host "Enter email address"
+                if ($email) {
+                    $r = Invoke-HaveIBeenPwnedLookup $email
+                    Write-Host $r
+                    $script:TestResults += @{ Tool="CyberdeckAPI-HIBP"; Description="Breach Check: $email"; Status="SUCCESS"; Output=$r; Duration=0 }
+                    Read-Host "`nPress Enter"
+                }
+            }
+            "6" {
+                $ioc = Read-Host "Enter IP, domain, or URL for threat intel"
+                if ($ioc) {
+                    Write-Host ""
+                    $r1 = Invoke-PulsediveLookup $ioc;  Write-Host $r1; Write-Host ""
+                    $r2 = Invoke-THREATfoxLookup $ioc;  Write-Host $r2; Write-Host ""
+                    $script:TestResults += @{ Tool="CyberdeckAPI-ThreatIntel"; Description="Threat Intel: $ioc"; Status="SUCCESS"; Output=($r1 + "`n`n" + $r2); Duration=0 }
+                    Read-Host "`nPress Enter"
+                }
+            }
+            "7" {
+                $ioc = Read-Host "Enter IOC (IP, domain, URL, or hash)"
+                if ($ioc) { Invoke-CyberdeckAutoQuery $ioc; Read-Host "`nPress Enter" }
+            }
+            { $_ -in @("K","k") } { Show-CyberdeckAPIKeyManager }
+            { $_ -in @("B","b") } { return }
+            default { Write-Host "Invalid" -ForegroundColor Red; Start-Sleep 1 }
+        }
+    } while ($choice -notin @("B","b"))
+}
+
 function Show-Menu {
     Clear-Host
     Write-Host "========================================" -ForegroundColor Cyan
@@ -3642,6 +4318,8 @@ function Show-Menu {
     Write-Host "20. GUI Threat Analysis (Process Explorer / Autoruns)" -ForegroundColor Magenta
     Write-Host "21. Event Log Threat Audit (Defender/Services/PowerShell) $(if (-not $script:IsAdmin) {'[Admin recommended]'})" -ForegroundColor Magenta
     Write-Host "22. Download Extra Test Tools (CrystalDiskInfo, CPU-Z, ...)" -ForegroundColor DarkCyan
+    Write-Host "23. Cyberdeck Security Intelligence APIs" -ForegroundColor Red
+    Write-Host "    (Shodan / GreyNoise / VirusTotal / MalwareBazaar / HIBP / ...)" -ForegroundColor DarkRed
     Write-Host "Q.  Quit"
     Write-Host ""
     Write-Host "Tests completed: $($script:TestResults.Count)" -ForegroundColor Gray
@@ -3650,7 +4328,7 @@ function Show-Menu {
 function Start-Menu {
     do {
         Show-Menu
-        $choice = Read-Host "`nSelect (1-22, 12a-c, Q)"
+        $choice = Read-Host "`nSelect (1-23, 12a-c, Q)"
         switch ($choice) {
             "1"  { Test-SystemInfo; Read-Host "`nPress Enter" }
             "2"  { Test-CPU; Read-Host "`nPress Enter" }
@@ -3705,6 +4383,7 @@ function Start-Menu {
             "20" { Start-MalwareGUITools; Read-Host "`nPress Enter" }
             "21" { Test-EventLogThreats; Read-Host "`nPress Enter" }
             "22" { Show-ExtraToolMenu -ToolsRoot (Join-Path $ScriptRoot "Tools") }
+            "23" { Show-CyberdeckAPIMenu }
             "Q"  { return }
             "q"  { return }
             default { Write-Host "Invalid" -ForegroundColor Red; Start-Sleep 1 }
