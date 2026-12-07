@@ -115,3 +115,6 @@ try {
 }
 
 Write-Host "PASS: $script:Assertions reporting and auto-run assertions."
+
+# The last native child intentionally exits nonzero; do not propagate its status.
+exit 0
