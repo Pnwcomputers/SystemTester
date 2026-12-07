@@ -104,6 +104,43 @@ A download manager for portable third-party test tools, built the same way as th
 
 ---
 
+## Automated reports and CSV export
+
+Double-click the launcher and select **2** for the full suite, or start it
+directly without prompts:
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\SystemTester.ps1 -AutoRun
+powershell.exe -NoProfile -NonInteractive -File .\SystemTester.ps1 -AutoRun -ExportCsv -ReportDir "D:\Bench Reports"
+$LASTEXITCODE
+```
+
+Use an authorized Windows endpoint; the existing full suite still includes
+the network and malware triage checks described above. Direct `-AutoRun` does
+not elevate, repair prerequisites, or stop for keyboard input.
+
+| Exit | Meaning | Next step |
+| --- | --- | --- |
+| `0` | Reports saved; no recorded check execution failures. Skips and findings are possible. | Review the Clean Summary and coverage. This is not a machine health pass. |
+| `1` | Setup or an unexpected top-level error prevented normal completion. | Read the console message; verify the Sysinternals directory and permissions. |
+| `2` | Reports saved with one or more recorded check failures. | Inspect the Detailed Report for the failing tool and its native exit code, when available. |
+| `3` | The report bundle could not be saved. | Check free space and write ACLs or rerun with another `-ReportDir`. |
+
+By default, text reports go to the script's `Reports\` folder. Pass
+`-ReportDir` to select a local or approved writable UNC directory; the script
+does not map drives, create shares, or transmit data on its own. A relative
+path is resolved against the calling PowerShell location. The optional
+`-ExportCsv` writes one row per recorded check using schema version 1:
+`SchemaVersion`, `RunId`, `RecordedUtc`, `Tool`, `Description`, `Status`,
+`DurationMs`, `NativeExitCode`. Timestamp and ID identify a bundle, not the
+machine or individual check start time. Text and CSV are UTF-8. The CSV omits
+raw output; the detailed text and optional energy report can contain
+machine/user names and paths. Store and share them accordingly.
+
+See [Troubleshooting reports](docs/TROUBLESHOOTING.md#reports).
+
+---
+
 ## 🛡️ Antivirus & AMSI False-Positives
 
 Because security utilities contain strings, patterns, and signature checks targeting known threats, real-time antivirus engines or PowerShell AMSI may occasionally trigger an alert.

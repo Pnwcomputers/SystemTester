@@ -1,0 +1,33 @@
+name: SystemTester reporting regression
+
+on:
+  pull_request:
+    paths:
+      - 'SystemTester.ps1'
+      - 'tests/reporting.Tests.ps1'
+      - '.github/workflows/reporting-regression.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'SystemTester.ps1'
+      - 'tests/reporting.Tests.ps1'
+      - '.github/workflows/reporting-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows PowerShell 5.1 fixtures
+        shell: powershell
+        run: ./tests/reporting.Tests.ps1
+      - name: PowerShell 7 fixtures
+        shell: pwsh
+        run: ./tests/reporting.Tests.ps1

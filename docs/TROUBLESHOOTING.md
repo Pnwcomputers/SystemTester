@@ -40,12 +40,26 @@ Expected when a VPN is active. PsPing and Test-NetConnection both measure round-
 ## Reports
 
 ### Reports saved in wrong location
-Reports are saved to `<script directory>\Reports\`, not the script root itself. The subfolder is auto-created on first report generation.
+By default, reports are saved to `<script directory>\Reports\`, which is
+created if needed. `-ReportDir` overrides it, including for qualified paths
+with spaces. The clean and detailed reports and optional CSV share the same
+timestamp and unique run ID. To verify a smoke run, match both text filenames
+and, when requested, the `SystemTest_Checks_*.csv` filename for the same ID.
 
-Full path: `<script dir>\Reports\SystemTest_Clean_YYYYMMDD_HHMMSS.txt`
+### Auto-run exited with report errors
+Exit code **2** means the reports were saved but a check did not execute
+successfully. In the detailed text, find its `STATUS`, `NATIVE EXIT CODE`
+(when present), and error output. Missing Sysinternals executables are now
+recorded as **SKIPPED**, with Option 5 suggested to refresh the suite.
+Exit code **3** means there is no successful report bundle: verify available
+space and write access, or retry with another `-ReportDir`. A report folder
+on removable media or a share can become unavailable while the suite is running.
+
+Exit code **0** does not mean the machine passed a health audit. Check for
+diagnostic findings and skipped checks even after a successful run.
 
 ### Reports show garbled characters
-**Status:** Fixed in v2.5. Reports use ASCII encoding and plain `*` / `->` characters. If you see `â€¢` or `â†'`, you are looking at an old report from v2.4 or earlier.
+New reports use UTF-8 with a byte-order mark for compatibility with Windows editors and spreadsheet importers. If a third-party editor shows garbled characters, open the file as UTF-8.
 
 ### clockres or du sections show license text instead of data
 **Status:** Fixed in v2.6. Both tools are now passed `-accepteula` automatically.

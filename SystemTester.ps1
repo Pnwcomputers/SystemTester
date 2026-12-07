@@ -1,4 +1,4 @@
-# Portable Sysinternals System Tester
+﻿# Portable Sysinternals System Tester
 # Created by Pacific Northwest Computers - 2025
 # Complete Production Version - v3
 
@@ -6,7 +6,9 @@ param(
     [switch]$AutoRun,
     [string]$DownloadGPUTool = "",   # e.g. "MSIAfterburner" or "FurMark" - called from bat
     [string]$DownloadTool = "",      # Extra Test Tools: "Menu", "List", "All" or catalog key(s), comma-separated
-    [string]$DownloadDir = ""        # target directory for the downloaded file(s)
+    [string]$DownloadDir = "",      # target directory for downloaded files
+    [string]$ReportDir = "",        # optional filesystem path for report output
+    [switch]$ExportCsv              # opt-in machine-readable check ledger
 )
 
 # Constants
@@ -20,7 +22,7 @@ $script:EVENTLOG_LOOKBACK_DAYS = 14
 
 # Paths
 $ScriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-$DriveLetter = (Split-Path -Qualifier $ScriptRoot).TrimEnd('\')
+$DriveLetter = if ($ScriptRoot -match '^[A-Za-z]:') { $ScriptRoot.Substring(0, 2) } else { $ScriptRoot }
 $SysinternalsPath = Join-Path $ScriptRoot "Sysinternals"
 
 # Self-identity (v3): used by the event-log threat audit to recognize and
@@ -41,7 +43,7 @@ $script:LaunchedViaBatch = $false
 # console codepage; some Windows console hosts ignore chcp 65001 and decode
 # output as cp1252, producing mojibake with box-drawing characters.
 # Skipped entirely when invoked in download-only mode (-DownloadGPUTool / -DownloadTool).
-if (-not $DownloadGPUTool -and -not $DownloadTool) {
+if ($MyInvocation.InvocationName -ne '.' -and -not $DownloadGPUTool -and -not $DownloadTool) {
 try { $host.UI.RawUI.WindowTitle = "PNWC System Tester v$script:VERSION" } catch {}
 Clear-Host
 Write-Host ""
@@ -229,7 +231,7 @@ function Initialize-Environment {
     }
 
     # Check tools folder
-    if (!(Test-Path $SysinternalsPath)) {
+    if (!(Test-Path -LiteralPath $SysinternalsPath -PathType Container)) {
         Write-Host "ERROR: Sysinternals folder not found!" -ForegroundColor Red
         Write-Host "Expected: $SysinternalsPath" -ForegroundColor Yellow
         if ($script:LaunchedViaBatch) {
@@ -246,7 +248,7 @@ function Initialize-Environment {
     $found = 0
     $missing = @()
     foreach ($tool in $tools) {
-        if (Test-Path (Join-Path $SysinternalsPath $tool)) {
+        if (Test-Path -LiteralPath (Join-Path $SysinternalsPath $tool) -PathType Leaf) {
             $found++
         } else {
             $missing += $tool
@@ -332,8 +334,13 @@ function Invoke-Tool {
     }
 
     $toolPath = Join-Path $SysinternalsPath "$ToolName.exe"
-    if (!(Test-Path $toolPath)) {
+    if (!(Test-Path -LiteralPath $toolPath -PathType Leaf)) {
         Write-Host "SKIP: $ToolName (not found)" -ForegroundColor Yellow
+        $script:TestResults += @{
+            Tool=$ToolName; Description=$Description; Status="SKIPPED"
+            Output="Tool not found. Use launcher Option 5 to install or refresh Sysinternals."
+            Duration=0; ExitCode=$null
+        }
         return
     }
 
@@ -345,13 +352,31 @@ function Invoke-Tool {
         }
 
         $argArray = if ($ArgumentList.Trim()) { $ArgumentList -split '\s+' | Where-Object { $_ } } else { @() }
+        # PowerShell 7 can turn native failures into exceptions. Capture the
+        # process code explicitly here; the local setting does not affect callers.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $global:LASTEXITCODE = $null
         $rawOutput = & $toolPath $argArray 2>&1 | Out-String
+        $code = $global:LASTEXITCODE
         $duration = ((Get-Date) - $start).TotalMilliseconds
+        if ($null -eq $code) {
+            throw ("Tool could not start. " + $rawOutput.Trim())
+        }
+        if ($code -ne 0) {
+            $message = "Native exit code ${code}. See the tool output for details."
+            $script:TestResults += @{
+                Tool=$ToolName; Description=$Description; Status="FAILED"
+                Output=("$message`n" + $rawOutput.TrimEnd())
+                Duration=$duration; ExitCode=$code
+            }
+            Write-Host "ERROR: $ToolName - $message" -ForegroundColor Red
+            return
+        }
         $cleanOutput = Convert-ToolOutput -ToolName $ToolName -RawOutput $rawOutput
 
         $script:TestResults += @{
             Tool=$ToolName; Description=$Description
-            Status="SUCCESS"; Output=$cleanOutput; Duration=$duration
+            Status="SUCCESS"; Output=$cleanOutput; Duration=$duration; ExitCode=$code
         }
         Write-Host "OK: $ToolName ($([math]::Round($duration))ms)" -ForegroundColor Green
     }
@@ -2158,13 +2183,26 @@ function Test-Power {
         } catch { $lines += "No battery (desktop)" }
 
         if ($script:IsAdmin) {
-            $reportsDir = Join-Path $ScriptRoot "Reports"
-            if (!(Test-Path $reportsDir)) { New-Item -ItemType Directory -Path $reportsDir -Force | Out-Null }
-            $report = Join-Path $reportsDir "energy-report.html"
+            $reportsDir = Get-SystemTestReportDirectory
+            $report = Join-Path $reportsDir "energy-report-$([guid]::NewGuid().ToString('N')).html"
             Write-Host "Generating energy report ($script:ENERGY_DURATION sec)..." -ForegroundColor Yellow
-            powercfg /energy /output $report /duration $script:ENERGY_DURATION 2>&1 | Out-Null
-            if (Test-Path $report) {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $global:LASTEXITCODE = $null
+            $powerOutput = powercfg /energy /output $report /duration $script:ENERGY_DURATION 2>&1 | Out-String
+            $powerCode = $global:LASTEXITCODE
+            if ($powerCode -eq 0 -and (Test-Path -LiteralPath $report -PathType Leaf)) {
                 $lines += "Energy report: $report"
+            } else {
+                $reason = if ($null -eq $powerCode) { "powercfg did not return an exit code" } else { "exit $powerCode" }
+                $lines += "Energy report was not generated ($reason)."
+                if ($powerOutput.Trim()) { $lines += $powerOutput.Trim() }
+                Remove-Item -LiteralPath $report -Force -ErrorAction SilentlyContinue
+                $script:TestResults += @{
+                    Tool="Power-Energy"; Description="Power info"; Status="FAILED"
+                    Output=($lines -join "`n"); Duration=($script:ENERGY_DURATION*1000); ExitCode=$powerCode
+                }
+                Write-Host "Energy report unavailable; see detailed results." -ForegroundColor Yellow
+                return
             }
         }
 
@@ -2174,7 +2212,11 @@ function Test-Power {
         }
         Write-Host "Power check complete" -ForegroundColor Green
     } catch {
-        Write-Host "Power check failed" -ForegroundColor Yellow
+        $script:TestResults += @{
+            Tool="Power-Energy"; Description="Power info"; Status="FAILED"
+            Output=$_.Exception.Message; Duration=0
+        }
+        Write-Host "Power check failed: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
@@ -2282,35 +2324,93 @@ function Test-WindowsUpdate {
     }
 }
 
-# Generate Dual Reports (Clean + Detailed) - ENHANCED VERSION
-# Replace the entire Generate-Report function in SystemTester.ps1 (around line 1260)
-function New-Report {
-    Write-Host "`nGenerating reports..." -ForegroundColor Cyan
+# Use only the filesystem provider; never write report artifacts to another
+# PowerShell provider (e.g. the registry), even if its path syntax is accepted.
+function Get-SystemTestReportDirectory {
+    $target = if ($ReportDir) { $ReportDir } else { Join-Path $ScriptRoot "Reports" }
+    $provider = $null
+    $drive = $null
+    $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        $target, [ref]$provider, [ref]$drive
+    )
+    if ($provider.Name -ne 'FileSystem') {
+        throw "ReportDir must be a filesystem path."
+    }
+    return [System.IO.Directory]::CreateDirectory($path).FullName
+}
 
-    # Ensure Reports subfolder exists
-    $ReportsDir = Join-Path $ScriptRoot "Reports"
-    if (!(Test-Path $ReportsDir)) {
-        try {
-            New-Item -ItemType Directory -Path $ReportsDir -Force | Out-Null
-            Write-Host "Created Reports folder: $ReportsDir" -ForegroundColor DarkGray
-        } catch {
-            Write-Host "ERROR: Cannot create Reports folder: $ReportsDir" -ForegroundColor Red
-            Write-Host "       $($_.Exception.Message)" -ForegroundColor Red
-            return
+# Use the in-box .NET writer for consistent UTF-8 with BOM in Windows
+# PowerShell, PowerShell 7, Notepad and Windows spreadsheet importers.
+function Write-SystemTestReportBundle {
+    param(
+        [string]$Directory,
+        [string]$RunId,
+        [string[]]$Summary,
+        [string[]]$Detail,
+        [string[]]$Csv
+    )
+    $utf8 = [System.Text.UTF8Encoding]::new($true)
+    $items = @(
+        @{ Name="SystemTest_Clean_$RunId.txt"; Lines=$Summary }
+        @{ Name="SystemTest_Detailed_$RunId.txt"; Lines=$Detail }
+    )
+    if ($Csv -and $Csv.Count -gt 0) {
+        $items += @{ Name="SystemTest_Checks_$RunId.csv"; Lines=$Csv }
+    }
+
+    $staging = Join-Path $Directory ".systemtest-$([guid]::NewGuid().ToString('N')).tmp"
+    $published = @()
+    try {
+        [void][System.IO.Directory]::CreateDirectory($staging)
+        foreach ($item in $items) {
+            $pending = Join-Path $staging $item.Name
+            [System.IO.File]::WriteAllLines($pending, [string[]]$item.Lines, $utf8)
+        }
+        foreach ($item in $items) {
+            $pending = Join-Path $staging $item.Name
+            $final = Join-Path $Directory $item.Name
+            # File.Move without overwrite does not destroy an existing report.
+            [System.IO.File]::Move($pending, $final)
+            $published += $final
+        }
+    } catch {
+        foreach ($path in $published) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    } finally {
+        if ([System.IO.Directory]::Exists($staging)) {
+            Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    return $published
+}
 
-    # Test write access to Reports folder
-    $testFile = Join-Path $ReportsDir "writetest_$([guid]::NewGuid().ToString('N')).tmp"
-    try {
-        "test" | Out-File -FilePath $testFile -ErrorAction Stop
-        Remove-Item $testFile -ErrorAction Stop
-    } catch {
-        Write-Host "ERROR: Cannot write to Reports folder: $ReportsDir" -ForegroundColor Red
-        return
+# Only controlled metadata goes into CSV. Preserve raw output in the detailed
+# report and neutralize formula prefixes if future checks add dynamic labels.
+function ConvertTo-SystemTestCsvLabel {
+    param([string]$Value)
+    if ($Value -match '^[\s\p{Cc}]*[=+@-]|^[\t\r\n]') { return "'" + $Value }
+    return $Value
+}
+
+function New-Report {
+    Write-Host "`nGenerating reports..." -ForegroundColor Cyan
+    if ($script:TestResults.Count -eq 0) {
+        Write-Host "No test results to report. Run a diagnostic first." -ForegroundColor Yellow
+        return $false
     }
 
-    $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+    try {
+        $ReportsDir = Get-SystemTestReportDirectory
+    } catch {
+        Write-Host "Cannot use report destination: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Choose a writable filesystem folder with -ReportDir and try again." -ForegroundColor Yellow
+        return $false
+    }
+
+    $runUtc = [datetime]::UtcNow
+    $timestamp = $runUtc.ToString("yyyyMMdd_HHmmssfff'Z'") + "_" + [guid]::NewGuid().ToString('N')
     $cleanPath = Join-Path $ReportsDir "SystemTest_Clean_$timestamp.txt"
     $detailedPath = Join-Path $ReportsDir "SystemTest_Detailed_$timestamp.txt"
 
@@ -2722,7 +2822,7 @@ function New-Report {
     # === BATTERY HEALTH (Laptops) ===
     $powerInfo = $script:TestResults | Where-Object {$_.Tool -eq "Power-Energy"}
     if ($powerInfo -and $powerInfo.Output -match "Battery: ") {
-        if ($powerInfo.Output -match "energy-report.html") {
+        if ($powerInfo.Output -match "Energy report:") {
             $recommendations += "* INFO: Energy report generated"
             $recommendations += "  -> Review energy-report.html for battery health"
         }
@@ -2745,9 +2845,10 @@ function New-Report {
         $recommendations += "  -> System is operating normally"
     } elseif ($failed -eq 0 -and $skipped -eq 0) {
         $recommendations += "* INFO: All tests ran successfully ($priorIssues item(s) flagged above)"
-    } elseif ($skipped -gt 5) {
-        $recommendations += "* INFO: $skipped tests skipped (admin required)"
-        $recommendations += "  -> Run as administrator for complete diagnostics"
+    }
+    if ($failed -gt 0 -or $skipped -gt 0) {
+        $recommendations += "* INFO: Incomplete coverage: $failed failed, $skipped skipped"
+        $recommendations += "  -> Read the detailed result for each failed or skipped check"
     }
 
     # === GENERAL MAINTENANCE ===
@@ -2793,6 +2894,9 @@ function New-Report {
         $detailedReport += "TOOL: $($result.Tool)"
         $detailedReport += "DESCRIPTION: $($result.Description)"
         $detailedReport += "STATUS: $($result.Status)"
+        if ($null -ne $result.ExitCode) {
+            $detailedReport += "NATIVE EXIT CODE: $($result.ExitCode)"
+        }
         $detailedReport += "DURATION: $([math]::Round($result.Duration)) ms"
         $detailedReport += "OUTPUT:"
         if ($result.Output) {
@@ -2803,16 +2907,31 @@ function New-Report {
 
     # Save reports
     try {
-        $cleanReport | Out-File -FilePath $cleanPath -Encoding ASCII
-        $detailedReport | Out-File -FilePath $detailedPath -Encoding ASCII
+        $csv = $null
+        if ($ExportCsv) {
+            $csv = $script:TestResults | ForEach-Object {
+                [pscustomobject][ordered]@{
+                    SchemaVersion = 1
+                    RunId = $timestamp
+                    RecordedUtc = $runUtc.ToString("o")
+                    Tool = ConvertTo-SystemTestCsvLabel $_.Tool
+                    Description = ConvertTo-SystemTestCsvLabel $_.Description
+                    Status = $_.Status
+                    DurationMs = [math]::Round($_.Duration)
+                    NativeExitCode = $_.ExitCode
+                }
+            } | ConvertTo-Csv -NoTypeInformation
+        }
+        $paths = Write-SystemTestReportBundle -Directory $ReportsDir -RunId $timestamp -Summary $cleanReport -Detail $detailedReport -Csv $csv
 
-        $cleanSize = [math]::Round((Get-Item $cleanPath).Length/1KB,1)
-        $detailSize = [math]::Round((Get-Item $detailedPath).Length/1KB,1)
+        $cleanSize = [math]::Round((Get-Item -LiteralPath $cleanPath).Length/1KB,1)
+        $detailSize = [math]::Round((Get-Item -LiteralPath $detailedPath).Length/1KB,1)
 
         Write-Host ""
         Write-Host "Reports saved:" -ForegroundColor Green
         Write-Host "  Clean:    $cleanPath ($cleanSize KB)" -ForegroundColor White
         Write-Host "  Detailed: $detailedPath ($detailSize KB)" -ForegroundColor White
+        if ($ExportCsv) { Write-Host "  CSV:      $($paths[2])" -ForegroundColor White }
         Write-Host ""
 
         if (-not $AutoRun) {
@@ -2824,14 +2943,24 @@ function New-Report {
 
             $choice = Read-Host "Choice (1-4)"
             switch ($choice) {
-                "1" { try { Start-Process notepad.exe $cleanPath } catch {} }
-                "2" { try { Start-Process notepad.exe $detailedPath } catch {} }
-                "3" { try { Start-Process notepad.exe $cleanPath; Start-Process notepad.exe $detailedPath } catch {} }
+                "1" { try { Start-Process notepad.exe -ArgumentList ('"' + $cleanPath + '"') } catch {} }
+                "2" { try { Start-Process notepad.exe -ArgumentList ('"' + $detailedPath + '"') } catch {} }
+                "3" { try { Start-Process notepad.exe -ArgumentList ('"' + $cleanPath + '"'); Start-Process notepad.exe -ArgumentList ('"' + $detailedPath + '"') } catch {} }
             }
         }
     } catch {
         Write-Host "Error saving reports: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Check free space and write access, or choose another -ReportDir." -ForegroundColor Yellow
+        return $false
     }
+    return $true
+}
+
+function Get-SystemTestAutoRunExitCode {
+    param([bool]$ReportSaved, [object[]]$Results)
+    if (-not $ReportSaved -or @($Results).Count -eq 0) { return 3 }
+    if (@($Results | Where-Object { $_.Status -eq 'FAILED' }).Count -gt 0) { return 2 }
+    return 0
 }
 
 # =============================================================================
@@ -3570,7 +3699,7 @@ function Start-Menu {
                 Write-Host "`nAll tests complete!" -ForegroundColor Green
                 Read-Host "Press Enter"
             }
-            "17" { New-Report; Read-Host "`nPress Enter" }
+            "17" { New-Report | Out-Null; Read-Host "`nPress Enter" }
             "18" { $script:TestResults = @(); Write-Host "Cleared" -ForegroundColor Green; Start-Sleep 1 }
             "19" { Test-MalwareScan; Read-Host "`nPress Enter" }
             "20" { Start-MalwareGUITools; Read-Host "`nPress Enter" }
@@ -3607,7 +3736,7 @@ if ($MyInvocation.InvocationName -ne '.') {
 
         if (!(Initialize-Environment)) {
             Write-Host "`nSetup required." -ForegroundColor Red
-            Read-Host "Press Enter to exit"
+            if (-not $AutoRun) { Read-Host "Press Enter to exit" }
             exit 1
         }
 
@@ -3617,15 +3746,35 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Write-Host "WARNING: Running without admin - some tests will be skipped" -ForegroundColor Yellow
                 Start-Sleep -Seconds 2
             }
-            Test-SystemInfo; Test-CPU; Test-Memory; Test-Storage
-            Test-Processes; Test-Security; Test-MalwareScan
-            Test-Network; Test-OSHealth
-            Test-StorageSMART; Test-Trim; Test-NIC
-            Test-GPU; Test-GPUVendorSpecific; Test-GPUMemory
-            Test-Power; Test-HardwareEvents; Test-WindowsUpdate
-            New-Report
-            Write-Host "`nAuto-run complete!" -ForegroundColor Green
-            Read-Host "Press Enter to exit"
+            try {
+                Get-SystemTestReportDirectory | Out-Null
+            } catch {
+                Write-Host "Cannot use report destination: $($_.Exception.Message)" -ForegroundColor Red
+                Write-Host "Choose a writable filesystem folder with -ReportDir and try again." -ForegroundColor Yellow
+                exit 3
+            }
+            try {
+                Test-SystemInfo; Test-CPU; Test-Memory; Test-Storage
+                Test-Processes; Test-Security; Test-MalwareScan
+                Test-Network; Test-OSHealth
+                Test-StorageSMART; Test-Trim; Test-NIC
+                Test-GPU; Test-GPUVendorSpecific; Test-GPUMemory
+                Test-Power; Test-HardwareEvents; Test-WindowsUpdate
+            } catch {
+                $script:TestResults += @{
+                    Tool="AutoRun"; Description="Suite stopped before remaining checks"
+                    Status="FAILED"; Output=$_.Exception.Message; Duration=0
+                }
+                Write-Host "Suite interrupted. Saving results collected so far." -ForegroundColor Red
+            }
+            $reportSaved = New-Report
+            $code = Get-SystemTestAutoRunExitCode -ReportSaved $reportSaved -Results $script:TestResults
+            switch ($code) {
+                0 { Write-Host "`nAuto-run complete. Review coverage and findings in the reports." -ForegroundColor Green }
+                2 { Write-Host "`nOne or more checks failed. Review the saved detailed report." -ForegroundColor Yellow }
+                3 { Write-Host "`nNo report bundle was saved." -ForegroundColor Red }
+            }
+            exit $code
         } else {
             Start-Menu
         }
@@ -3635,7 +3784,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     catch {
         Write-Host "`nERROR: $($_.Exception.Message)" -ForegroundColor Red
         Write-Host "Line: $($_.InvocationInfo.ScriptLineNumber)" -ForegroundColor Yellow
-        Read-Host "Press Enter to exit"
+        if (-not $AutoRun) { Read-Host "Press Enter to exit" }
         exit 1
     }
     finally {

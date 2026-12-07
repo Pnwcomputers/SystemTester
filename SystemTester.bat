@@ -216,13 +216,20 @@ echo.
 set "PS_EXTRA="
 if "%ST_DEBUG%"=="1" set "PS_EXTRA=-NoExit"
 powershell.exe -NoProfile -ExecutionPolicy Bypass %PS_EXTRA% -File "%SCRIPT_PS1%" -AutoRun
+set "AUTO_EXIT=!ERRORLEVEL!"
 echo.
-if errorlevel 1 (
-    echo [ERROR] Tests failed (code: %errorlevel%)
+if "!AUTO_EXIT!"=="0" (
+    echo Run complete. Review findings and skipped checks in Reports.
+    pause
+) else if "!AUTO_EXIT!"=="2" (
+    echo [WARNING] Reports saved; one or more checks failed. Review the detailed report.
+    pause
+) else if "!AUTO_EXIT!"=="3" (
+    echo [ERROR] No report bundle saved. Check free space and write access to Reports.
     pause
 ) else (
-    echo All tests completed. Check directory for reports.
-    timeout /t 3 >nul
+    echo [ERROR] System Tester could not complete startup or the run ^(exit !AUTO_EXIT!^).
+    pause
 )
 goto MENU
 

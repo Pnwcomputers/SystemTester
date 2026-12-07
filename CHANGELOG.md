@@ -9,15 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional per-check CSV export (`-ExportCsv`) and configurable artifact location (`-ReportDir`) for local or approved network report storage.
+
+### Fixed
+- Direct `-AutoRun` no longer prompts and returns distinct setup, check failure and report-writing outcomes. Native nonzero exits and missing tools are recorded instead of silently reported as successful or omitted.
+- Reports keep non-ASCII output, use unique run IDs and stage writes before publication to avoid overwriting earlier evidence and minimize incomplete bundles.
+
 ### Planned
 - HTML report export with charts and graphs
 - Baseline comparison mode (compare current vs. previous test run)
 - Skip flags (`-SkipCPU`, `-SkipNetwork`, etc.) for targeted testing
-- CSV export for data analysis
 - Memory leak detection module
 - Audio device testing
 - Intel Arc GPU support
-- Network deployment options / centralized log storage
+- Network deployment options / centralized collection and retention policies
 - Multi-language support
 
 ---
