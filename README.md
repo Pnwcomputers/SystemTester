@@ -152,4 +152,4 @@ Because security utilities contain strings, patterns, and signature checks targe
 
 ---
 
-*Maintained by Pacific Northwest Computers · jon@pnwcomputers.com*
+*Maintained by Pacific Northwest Computers · pnwcomputers@pm.me*
