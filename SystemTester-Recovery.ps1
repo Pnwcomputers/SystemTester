@@ -15,10 +15,10 @@ $ErrorActionPreference = 'Stop'
 $results = New-Object 'System.Collections.Generic.List[object]'
 
 function Add-Inventory {
-    param([string]$Name, [scriptblock]$Query)
+    param([string]$Name, [scriptblock]$Query, [switch]$EmptyIsValid)
     try {
         $items = @(& $Query)
-        $status = if ($items.Count -eq 0) { 'Unavailable' } else { 'Collected' }
+        $status = if ($items.Count -eq 0) { if ($EmptyIsValid) { 'NoItems' } else { 'Unavailable' } } else { 'Collected' }
         $results.Add([pscustomobject]@{ Name = $Name; Status = $status; Data = $items; Error = $null })
     } catch {
         $results.Add([pscustomobject]@{ Name = $Name; Status = 'Unavailable'; Data = @(); Error = $_.Exception.Message })
@@ -44,7 +44,7 @@ try {
     Add-Inventory 'Visible partitions' { Get-Partition -ErrorAction Stop | Select-Object DiskNumber,PartitionNumber,DriveLetter,Type,Size,IsReadOnly,IsOffline }
     Add-Inventory 'Visible volumes' { Get-Volume -ErrorAction Stop | Select-Object DriveLetter,FileSystem,DriveType,Size,SizeRemaining,HealthStatus }
     Add-Inventory 'PE network adapters' { Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True' -ErrorAction Stop | Select-Object Name,NetEnabled,NetConnectionStatus }
-    Add-Inventory 'PE device problem codes' { Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' -ErrorAction Stop | Select-Object Name,PNPClass,ConfigManagerErrorCode }
+    Add-Inventory -EmptyIsValid 'PE device problem codes' { Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0' -ErrorAction Stop | Select-Object Name,PNPClass,ConfigManagerErrorCode }
 
     $report = [pscustomobject]@{
         SchemaVersion = 1
@@ -64,7 +64,7 @@ try {
     $results | Select-Object Name,Status,Error | Format-Table -Wrap -AutoSize | Out-Host
     Write-Host "Report: $out"
     Write-Host 'Review unavailable checks; this is not a hardware health or malware clearance.'
-    if ($results.Where({ $_.Status -ne 'Collected' }).Count -gt 0) { exit 2 }
+    if ($results.Where({ $_.Status -eq 'Unavailable' }).Count -gt 0) { exit 2 }
     exit 0
 } catch {
     Write-Error -Message ("Recovery inventory failed: " + $_.Exception.Message) -ErrorAction Continue
