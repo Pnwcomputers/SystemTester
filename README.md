@@ -234,7 +234,7 @@ Concurrent path changes remain outside the reparse check guarantee.
 The shared case status codes (`0/10/20/30/40`) describe the stage envelope;
 they do not replace either edition's established process exits. Generate the
 consolidated branded HTML using the toolkit's case report command described
-in the [central operations manual](https://github.com/Pnwcomputers/PNWC-WinPE-Builder/blob/main/docs/OPERATIONS.md).
+in the [central operations manual](https://github.com/Pnwcomputers/PNWC-WinPE-Builder/blob/a410c1f909c858ebe45ba3afafed342d2aaf1aed/docs/OPERATIONS.md).
 This integration is not production readiness: an ADK build, WinPE boot and
 physical hardware/recovery verification remain unverified.
 
