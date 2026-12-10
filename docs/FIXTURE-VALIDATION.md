@@ -39,8 +39,10 @@ the fixed crash/storage XPath and simulates a rejected query. The header
 offsets follow the public `DUMP_HEADER64`/`DUMP_HEADER32` layouts. No real
 crash dump, Startup Repair log or event log was read, and the XPath selection
 has not been run against a real offline System log: a query the provider
-rejects is reported as `Unavailable`. Results for this revision come from the
-repository's Windows CI (both PowerShell editions), not a physical machine.
+rejects is reported as `Unavailable`. On this revision's GitHub Windows CI,
+`tests/offline.Tests.ps1` passed 39 assertions (23 earlier plus 16 new) under
+both Windows PowerShell 5.1 and PowerShell 7. That is a hosted runner, not a
+physical machine or WinPE.
 
 BitLocker status queries follow Microsoft's read-only provider methods:
 [GetProtectionStatus](https://learn.microsoft.com/en-us/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume),
