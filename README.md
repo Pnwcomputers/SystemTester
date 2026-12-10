@@ -150,6 +150,7 @@ In WinPE, X: is normally volatile RAM; export needed reports before reboot.
 The JSON, CSV and HTML bundle uses a unique identifier per invocation. Exit 0 means available queries
 completed (an empty device-problem list is valid); 2 means at least one
 provider or inventory is unavailable; 1 means setup or report failure.
+Exit 2 also covers a bounded inventory that omitted entries (`Partial`).
 Do not treat any exit code as a health pass. Reports contain local system
 information; review before sharing.
 
@@ -193,6 +194,49 @@ raw output; the detailed text and optional energy report can contain
 machine/user names and paths. Store and share them accordingly.
 
 See [Troubleshooting reports](docs/TROUBLESHOOTING.md#reports).
+
+## Toolkit case reports and bounded offline evidence
+
+Both editions accept optional `-CaseRoot` and `-CaseId` together instead of
+`-ReportDir`. The existing standalone report options and process exit codes
+remain available. Case mode writes a shared stage JSON record and report
+artifacts under one case, using the bundled `toolkit/PNWC.Toolkit.psm1`.
+
+```powershell
+.\SystemTester-Recovery.ps1 -CaseRoot E:\PNWC-Cases -CaseId JOB-1042 -OfflineDrive D:
+.\SystemTester.ps1 -AutoRun -ExportStructured -CaseRoot E:\PNWC-Cases -CaseId JOB-1042
+```
+
+Recovery now also requires the adjacent `SystemTester-Offline.psm1`. Copy
+that helper with the recovery script, or stage the pinned toolkit bundle in
+WinPE Builder. The case folder must be on approved output media, outside the
+selected offline drive. The full Windows suite retains its existing live
+diagnostic behavior; case mode changes report storage and records status.
+
+Selected offline observations are read-only and explicitly limited:
+
+| Evidence | Default bound | What it establishes |
+| --- | --- | --- |
+| Windows candidate | Two fixed paths | Kernel and SYSTEM files were visible; no hive loading, boot or integrity verdict. |
+| BitLocker | One selected volume; three status methods | Protection, conversion and lock status when the provider permits. No key or protector queries and no unlock. |
+| OEM INF files | 250 matching entries, `-MaxDriverFiles` | Nonrecursive file metadata, without parsing packages or loading drivers. |
+| Minidumps | 50 matching entries, `-MaxCrashFiles` | File metadata in enumeration order; no dump parsing and no newest-first claim. MEMORY.DMP is a separate fixed-file observation. |
+| System/Application events | 50 records each, `-MaxEvents` | IDs and provider/time metadata; excludes messages and binary payloads. |
+| EFS attribute sample | 250 entries total, `-MaxEfsEntries` | Encrypted attributes in Users and immediate profile children only; deeper directories are omitted. No decryption or key search. |
+
+Filesystem traversal stops at its entry budget plus one lookahead, skips
+reparse paths and reports omitted entries, errors and limits. `Partial` or
+`Unavailable` never means a clean machine. An empty EFS sample does not prove
+EFS absence. CIM status operations request a 10-second timeout each; event
+provider parsing and filesystem I/O have no strict wall-clock deadline.
+Concurrent path changes remain outside the reparse check guarantee.
+
+The shared case status codes (`0/10/20/30/40`) describe the stage envelope;
+they do not replace either edition's established process exits. Generate the
+consolidated branded HTML using the toolkit's case report command described
+in the [central operations manual](https://github.com/Pnwcomputers/PNWC-WinPE-Builder/blob/main/docs/OPERATIONS.md).
+This integration is not production readiness: an ADK build, WinPE boot and
+physical hardware/recovery verification remain unverified.
 
 ---
 

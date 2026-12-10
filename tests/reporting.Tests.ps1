@@ -15,7 +15,8 @@ function Assert-Test {
     $script:Assertions++
 }
 
-$root = Join-Path ([System.IO.Path]::GetTempPath()) ("systemtester-fixture-" + [guid]::NewGuid().ToString('N'))
+$fixtureParent = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+$root = Join-Path $fixtureParent ("systemtester-fixture-" + [guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($root)
 
 try {
@@ -50,8 +51,20 @@ try {
     Assert-Test ((Get-SystemTestAutoRunExitCode -ReportSaved $false -Results $script:TestResults) -eq 3) 'Report failure must take precedence over test failures.'
 
     $fixtureRows = $script:TestResults
-    [System.IO.File]::WriteAllText((Join-Path $SysinternalsPath 'invalid.exe'), 'not a program')
-    Invoke-Tool -ToolName 'invalid' -Description 'Invalid native application'
+    $script:StartupRaceFixture = Join-Path $SysinternalsPath 'invalid.exe'
+    [System.IO.File]::WriteAllText($script:StartupRaceFixture, 'fixture removed before execution')
+    function Test-Path {
+        param([string]$LiteralPath, [string]$PathType)
+        if ($LiteralPath -eq $script:StartupRaceFixture) {
+            # Simulate an executable disappearing after the preflight. An
+            # invalid executable can trigger interactive OS handlers in PS7.
+            [IO.File]::Delete($LiteralPath)
+            return $true
+        }
+        Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+    }
+    try { Invoke-Tool -ToolName 'invalid' -Description 'Native startup race' }
+    finally { Remove-Item function:Test-Path }
     Assert-Test ($script:TestResults[-1].Status -eq 'FAILED' -and $null -eq $script:TestResults[-1].ExitCode) 'An executable that cannot start should not reuse a previous native exit code.'
     $script:TestResults = $fixtureRows
 
@@ -91,6 +104,19 @@ try {
     Assert-Test ($json.Checks[3].NativeExitCode -eq 7) 'JSON must preserve native failures.'
     Assert-Test ((Get-Content -LiteralPath $htmlFile.FullName -Raw) -match 'Pacific Northwest Computers') 'HTML must include PNWC branding.'
     $ExportStructured = $false
+
+    $savedReportDir = $ReportDir
+    $ReportDir = ''
+    $CaseRoot = Join-Path $root 'cases'
+    $CaseId = 'FIXTURE-REPORTS'
+    Assert-Test (New-Report) 'Case mode saves reports without running diagnostics.'
+    $caseDirectory = Join-Path $CaseRoot $CaseId
+    $stageFiles = @(Get-ChildItem -LiteralPath (Join-Path $caseDirectory 'results') -Filter '*.json')
+    $stage = Get-Content -LiteralPath $stageFiles[0].FullName -Raw | ConvertFrom-Json
+    Assert-Test ($stageFiles.Count -eq 1 -and $stage.tool -eq 'SystemTester' -and $stage.status -eq 'Partial' -and $stage.exitCode -eq 10 -and $stage.nativeExitCode -eq 2) 'Case envelope records incomplete fixture diagnostics separately from established process exits.'
+    Assert-Test ($stage.artifacts.Count -eq 2 -and $stage.artifacts[0] -like 'reports/*') 'Case reports are referenced by paths inside the case.'
+    $CaseRoot = ''; $CaseId = ''
+    $ReportDir = $savedReportDir
 
     # Parse recovery functions without running live provider queries.
     $recovery = Join-Path (Split-Path -Parent $PSScriptRoot) 'SystemTester-Recovery.ps1'
