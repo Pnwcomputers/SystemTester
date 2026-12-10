@@ -5,6 +5,9 @@ on:
     paths:
       - 'SystemTester.ps1'
       - 'SystemTester-Recovery.ps1'
+      - 'SystemTester-Offline.psm1'
+      - 'toolkit/**'
+      - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   push:
@@ -12,6 +15,9 @@ on:
     paths:
       - 'SystemTester.ps1'
       - 'SystemTester-Recovery.ps1'
+      - 'SystemTester-Offline.psm1'
+      - 'toolkit/**'
+      - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   workflow_dispatch:
@@ -33,3 +39,15 @@ jobs:
       - name: PowerShell 7 fixtures
         shell: pwsh
         run: ./tests/reporting.Tests.ps1
+      - name: Windows PowerShell 5.1 offline fixtures
+        shell: powershell
+        run: ./tests/offline.Tests.ps1
+      - name: PowerShell 7 offline fixtures
+        shell: pwsh
+        run: ./tests/offline.Tests.ps1
+      - name: Windows PowerShell 5.1 case contract fixtures
+        shell: powershell
+        run: ./toolkit/Test-PnwcToolkit.ps1
+      - name: PowerShell 7 case contract fixtures
+        shell: pwsh
+        run: ./toolkit/Test-PnwcToolkit.ps1

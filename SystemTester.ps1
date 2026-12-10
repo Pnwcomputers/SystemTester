@@ -9,11 +9,13 @@ param(
     [string]$DownloadDir = "",      # target directory for downloaded files
     [string]$ReportDir = "",        # optional filesystem path for report output
     [switch]$ExportCsv,             # opt-in machine-readable check ledger
-    [switch]$ExportStructured       # CSV, JSON, and HTML check summaries
+    [switch]$ExportStructured,      # CSV, JSON, and HTML check summaries
+    [string]$CaseRoot,
+    [string]$CaseId
 )
 
 # Constants
-$script:VERSION = "3.2"
+$script:VERSION = "3.3"
 $script:DXDIAG_TIMEOUT = 45
 $script:ENERGY_DURATION = 15
 $script:CPU_TEST_SECONDS = 10
@@ -2328,6 +2330,13 @@ function Test-WindowsUpdate {
 # Use only the filesystem provider; never write report artifacts to another
 # PowerShell provider (e.g. the registry), even if its path syntax is accepted.
 function Get-SystemTestReportDirectory {
+    if ([bool]$CaseRoot -ne [bool]$CaseId) { throw 'Supply CaseRoot and CaseId together.' }
+    if ($CaseRoot) {
+        if ($ReportDir) { throw 'Use either ReportDir or CaseRoot/CaseId.' }
+        Import-Module (Join-Path $ScriptRoot 'toolkit\PNWC.Toolkit.psm1') -Force -ErrorAction Stop
+        $script:ToolkitCase = Initialize-PnwcCase -CaseRoot $CaseRoot -CaseId $CaseId
+        return $script:ToolkitCase.ReportsDirectory
+    }
     $target = if ($ReportDir) { $ReportDir } else { Join-Path $ScriptRoot "Reports" }
     $provider = $null
     $drive = $null
@@ -2935,6 +2944,13 @@ function New-Report {
             }
         }
         $paths = Write-SystemTestReportBundle -Directory $ReportsDir -RunId $timestamp -Summary $cleanReport -Detail $detailedReport -Csv $csv -Json $json -Html $html
+        if ($CaseRoot) {
+            $caseStatus = if ($failed -gt 0 -or $skipped -gt 0) { 'Partial' } else { 'Succeeded' }
+            $artifacts = @($paths | ForEach-Object { $_.Substring($script:ToolkitCase.CaseDirectory.TrimEnd('\').Length).TrimStart('\').Replace('\','/') })
+            $caseChecks = @($script:TestResults | Select-Object Tool,Description,Status,Duration,ExitCode)
+            $caseNativeExit = if ($AutoRun) { Get-SystemTestAutoRunExitCode -ReportSaved $true -Results $script:TestResults } else { $null }
+            Write-PnwcStageResult -CaseDirectory $script:ToolkitCase.CaseDirectory -Tool 'SystemTester' -ToolVersion $script:VERSION -Status $caseStatus -Summary 'Diagnostic execution statuses; review detailed report before drawing conclusions.' -Artifacts $artifacts -Details @{ RunId = $timestamp; Checks = $caseChecks } -NativeExitCode $caseNativeExit | Out-Null
+        }
 
         $cleanSize = [math]::Round((Get-Item -LiteralPath $cleanPath).Length/1KB,1)
         $detailSize = [math]::Round((Get-Item -LiteralPath $detailedPath).Length/1KB,1)

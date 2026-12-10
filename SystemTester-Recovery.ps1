@@ -10,13 +10,19 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ReportDir,
+    [string]$ReportDir,
     [ValidatePattern('^[A-Za-z]:$')][string]$OfflineDrive,
-    [ValidateRange(1,500)][int]$MaxEvents = 50
+    [ValidateRange(1,500)][int]$MaxEvents = 50,
+    [ValidateRange(1,1000)][int]$MaxDriverFiles = 250,
+    [ValidateRange(1,500)][int]$MaxCrashFiles = 50,
+    [ValidateRange(1,5000)][int]$MaxEfsEntries = 250,
+    [string]$CaseRoot,
+    [string]$CaseId
 )
 
 $ErrorActionPreference = 'Stop'
 $results = New-Object 'System.Collections.Generic.List[object]'
+$case = $null
 
 function Add-Inventory {
     param([string]$Name, [scriptblock]$Query, [switch]$EmptyIsValid)
@@ -52,7 +58,26 @@ function Write-NewReport {
     } finally { $stream.Dispose() }
 }
 
+function Add-OfflineEvidence {
+    param([string]$Name, [object]$Evidence)
+    $Evidence | Add-Member -NotePropertyName Name -NotePropertyValue $Name
+    $results.Add($Evidence)
+}
+
 try {
+    if ([bool]$CaseRoot -ne [bool]$CaseId) { throw 'Supply CaseRoot and CaseId together.' }
+    if ($OfflineDrive -and ($OfflineDrive -eq $env:SystemDrive -or $OfflineDrive -eq 'X:')) { throw 'Select an offline Windows drive, not the running system or PE RAM drive.' }
+    if ($CaseRoot) {
+        # Validate source/output separation before creating any case artefacts.
+        $caseParent = [IO.Path]::GetFullPath($CaseRoot)
+        if ($OfflineDrive -and [IO.Path]::GetPathRoot($caseParent).TrimEnd('\') -eq $OfflineDrive) { throw 'CaseRoot must not be on the selected offline drive.' }
+        if ($ReportDir) { throw 'Use either ReportDir or CaseRoot/CaseId for recovery reports.' }
+        Import-Module (Join-Path $PSScriptRoot 'toolkit\PNWC.Toolkit.psm1') -Force -ErrorAction Stop
+        $case = Initialize-PnwcCase -CaseRoot $CaseRoot -CaseId $CaseId
+        $ReportDir = $case.ReportsDirectory
+    }
+    if (-not $ReportDir) { throw 'Supply an existing ReportDir or CaseRoot/CaseId.' }
+    Import-Module (Join-Path $PSScriptRoot 'SystemTester-Offline.psm1') -Force -ErrorAction Stop
     $dir = Get-Item -LiteralPath $ReportDir -Force -ErrorAction Stop
     if ($dir.PSProvider.Name -ne 'FileSystem' -or -not $dir.PSIsContainer) {
         throw 'ReportDir must be an existing filesystem directory selected for reports.'
@@ -83,37 +108,21 @@ try {
 
     if ($OfflineDrive) {
         $windows = Join-Path ($OfflineDrive + '\') 'Windows'
-        Add-Inventory 'Offline BitLocker status' {
-            $volume = Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Filter "DriveLetter='$OfflineDrive'" -ErrorAction Stop
-            $volume | Select-Object DriveLetter,ProtectionStatus,ConversionStatus
-        }
-        Add-Inventory 'Offline Windows installation candidate' {
-            $kernel = Get-ObservedItem (Join-Path $windows 'System32\ntoskrnl.exe')
-            $hive = Get-ObservedItem (Join-Path $windows 'System32\config\SYSTEM')
-            [pscustomobject]@{ Root = $windows; KernelVersion = $kernel.VersionInfo.FileVersion; SystemHivePresent = (-not $hive.PSIsContainer) }
-        }
-        Add-Inventory 'Offline crash dump metadata' {
+        Add-OfflineEvidence 'Offline BitLocker status' (Get-PnwcBitLockerEvidence -DriveLetter $OfflineDrive)
+        Add-OfflineEvidence 'Offline Windows installation candidate' (Get-PnwcWindowsEvidence -WindowsPath $windows)
+        Add-Inventory 'Offline complete crash dump metadata' {
             $dump = Join-Path $windows 'MEMORY.DMP'
             if (Test-Path -LiteralPath $dump -ErrorAction Stop) {
-                Get-ObservedItem $dump | Select-Object Name,Length,LastWriteTimeUtc
+                $dumpItem = Get-ObservedItem $dump
+                if ($dumpItem.PSIsContainer) { throw 'MEMORY.DMP is a directory, not an observed dump file.' }
+                $dumpItem | Select-Object Name,Length,LastWriteTimeUtc
             } else { [pscustomobject]@{ Name = 'MEMORY.DMP'; Observation = 'Not visible; absence not verified' } }
-            $mini = Get-ObservedItem (Join-Path $windows 'Minidump')
-            Get-ChildItem -LiteralPath $mini.FullName -File -Filter '*.dmp' -Force -ErrorAction Stop |
-                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 50 Name,Length,LastWriteTimeUtc
         }
-        Add-Inventory -EmptyIsValid 'Offline INF inventory (up to 250)' {
-            $inf = Get-ObservedItem (Join-Path $windows 'INF')
-            Get-ChildItem -LiteralPath $inf.FullName -Filter 'oem*.inf' -File -Force -ErrorAction Stop |
-                Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-                Select-Object -First 250 Name,Length,LastWriteTimeUtc
-        }
+        Add-OfflineEvidence 'Offline minidump metadata' (Get-PnwcDirectoryEvidence -Path (Join-Path $windows 'Minidump') -Filter '*.dmp' -Limit $MaxCrashFiles)
+        Add-OfflineEvidence 'Offline OEM INF metadata' (Get-PnwcDirectoryEvidence -Path (Join-Path $windows 'INF') -Filter 'oem*.inf' -Limit $MaxDriverFiles)
+        Add-OfflineEvidence 'Offline EFS attribute sample' (Get-PnwcEfsEvidence -Path (Join-Path ($OfflineDrive + '\') 'Users') -Limit $MaxEfsEntries)
         foreach ($log in @('System','Application')) {
-            Add-Inventory "Offline $log events (up to $MaxEvents)" {
-                $evtx = Get-ObservedItem (Join-Path $windows "System32\winevt\Logs\$log.evtx")
-                Get-WinEvent -Path $evtx.FullName -MaxEvents $MaxEvents -ErrorAction Stop |
-                    Select-Object TimeCreated,Id,Level,ProviderName,RecordId
-            }
+            Add-OfflineEvidence "Offline $log events" (Get-PnwcEventEvidence -Path (Join-Path $windows "System32\winevt\Logs\$log.evtx") -Limit $MaxEvents)
         }
     }
 
@@ -141,12 +150,23 @@ try {
     $htmlRows = $results | Select-Object Name,Status,Error | ConvertTo-Html -Fragment
     $html = ConvertTo-Html -Title 'PNWC SystemTester Recovery' -Head '<style>body{font:15px Arial;margin:32px;color:#162b40}table{border-collapse:collapse}td,th{padding:8px;border:1px solid #ccc}th{background:#e3eef5}</style>' -Body (@('<h1>Pacific Northwest Computers | Recovery inventory</h1>','<p>Not a health or malware clearance. See JSON for observed data.</p>',"<p>Run: $runId | UTC: $runUtc</p>") + $htmlRows)
     Write-NewReport "$base.html" ($html -join [Environment]::NewLine)
+    $nativeExitCode = if ($results.Where({ $_.Status -in @('Unavailable','Partial') }).Count) { 2 } else { 0 }
+    if ($case) {
+        $status = if ($nativeExitCode -eq 2) { 'Partial' } else { 'Succeeded' }
+        $artifacts = @('.json','.csv','.html' | ForEach-Object { 'reports/' + [IO.Path]::GetFileName($base + $_) })
+        Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.1.0' -Status $status -Summary 'Read-only recovery inventory; bounded offline evidence, not a health clearance.' -Artifacts $artifacts -Details $report -NativeExitCode $nativeExitCode | Out-Null
+    }
     Write-Host "Report bundle: $base (.json, .csv, .html)"
     $results | Select-Object Name,Status,Error | Format-Table -Wrap -AutoSize | Out-Host
     Write-Host 'Review unavailable checks; this is not a hardware health or malware clearance.'
-    if ($results.Where({ $_.Status -eq 'Unavailable' }).Count -gt 0) { exit 2 }
-    exit 0
+    exit $nativeExitCode
 } catch {
-    Write-Error -Message ("Recovery inventory failed: " + $_.Exception.Message) -ErrorAction Continue
+    $failureMessage = $_.Exception.Message
+    if ($case) {
+        try {
+            Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.1.0' -Status Failed -Summary 'Recovery inventory did not complete; retained reports may be incomplete.' -Details @{ Error = $failureMessage } -NativeExitCode 1 | Out-Null
+        } catch { Write-Warning ('Failed to record case failure: ' + $_.Exception.Message) }
+    }
+    Write-Error -Message ("Recovery inventory failed: " + $failureMessage) -ErrorAction Continue
     exit 1
 }

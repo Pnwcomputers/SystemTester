@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Optional shared toolkit cases for both editions and bundled schema/status helpers; established standalone interfaces and process exits remain.
+- Recovery evidence module with bounded file/event/EFS samples, explicit truncation and partial status, fixed-file Windows candidate checks and read-only BitLocker lock/protection/conversion methods.
+- Disposable offline/provider fixtures and shared case report regression checks under Windows PowerShell 5.1 and PowerShell 7.
 - Optional per-check CSV export (`-ExportCsv`) and configurable artifact location (`-ReportDir`) for local or approved network report storage.
 
 ### Fixed

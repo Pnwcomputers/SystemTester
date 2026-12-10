@@ -1,3 +1,6 @@
 # Windows batch files must use CRLF or cmd.exe can mis-parse labels/goto.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Preserve identical vendored contract bytes across all toolkit repositories.
+toolkit/* -text -eol
