@@ -76,6 +76,43 @@ try {
     Assert-Test (@($firstBundle | Where-Object { $_ -notin $outputs.Name }).Count -eq 0) 'Previous bundles must remain untouched.'
     Assert-Test (@(Get-ChildItem -LiteralPath $ReportDir -Force -Directory).Count -eq 0) 'No staging directories should remain after success.'
 
+    # Test new opt-in structured formats on the same synthetic check ledger.
+    $ReportDir = Join-Path $root 'structured'
+    $ExportStructured = $true
+    Assert-Test (New-Report) 'Structured reporting should save without prompting.'
+    $files = @(Get-ChildItem -LiteralPath $ReportDir -File)
+    Assert-Test ($files.Count -eq 5) 'Structured bundle must contain two text reports, CSV, JSON and HTML.'
+    $jsonFile = @($files | Where-Object Extension -eq '.json')[0]
+    $htmlFile = @($files | Where-Object Extension -eq '.html')[0]
+    $csvFile = @($files | Where-Object Extension -eq '.csv')[0]
+    $json = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json
+    $ledger = @(Import-Csv -LiteralPath $csvFile.FullName)
+    Assert-Test ($json.Checks.Count -eq 4 -and $json.RunId -eq $ledger[0].RunId) 'Structured checks and CSV must share one run identifier.'
+    Assert-Test ($json.Checks[3].NativeExitCode -eq 7) 'JSON must preserve native failures.'
+    Assert-Test ((Get-Content -LiteralPath $htmlFile.FullName -Raw) -match 'Pacific Northwest Computers') 'HTML must include PNWC branding.'
+    $ExportStructured = $false
+
+    # Parse recovery functions without running live provider queries.
+    $recovery = Join-Path (Split-Path -Parent $PSScriptRoot) 'SystemTester-Recovery.ps1'
+    $rt = $null; $re = $null
+    $ra = [Management.Automation.Language.Parser]::ParseFile($recovery, [ref]$rt, [ref]$re)
+    Assert-Test ($re.Count -eq 0) 'Recovery script must parse.'
+    foreach ($name in @('Add-Inventory','Write-NewReport')) {
+        $fn = @($ra.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq $name })
+        Assert-Test ($fn.Count -eq 1) "Expected one recovery helper: $name."
+        . ([scriptblock]::Create($fn[0].Extent.Text))
+    }
+    $results = New-Object 'System.Collections.Generic.List[object]'
+    Add-Inventory 'Unavailable fixture' { throw 'simulated provider failure' }
+    Add-Inventory -EmptyIsValid 'Empty fixture' { }
+    Add-Inventory 'Collected fixture' { [pscustomobject]@{ Value = 1 } }
+    Assert-Test ($results[0].Status -eq 'Unavailable' -and $results[1].Status -eq 'NoItems' -and $results[2].Status -eq 'Collected') 'Recovery provider status distinguishes errors, valid empty results and collected observations.'
+    $fixtureReport = Join-Path $root 'recovery.json'
+    Write-NewReport $fixtureReport 'original'
+    $rejected = $false
+    try { Write-NewReport $fixtureReport 'replacement' } catch { $rejected = $true }
+    Assert-Test ($rejected -and [IO.File]::ReadAllText($fixtureReport) -eq 'original') 'Recovery reports must not overwrite existing files.'
+
     # Induce publication failure on the second rename. The first output
     # must roll back and the pre-existing collided file must be left intact.
     $collision = Join-Path $ReportDir 'SystemTest_Detailed_collision.txt'
