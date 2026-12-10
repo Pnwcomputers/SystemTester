@@ -104,6 +104,32 @@ A download manager for portable third-party test tools, built the same way as th
 
 ---
 
+## Unified PNWC reporting and offline recovery
+
+Full Windows: add `-ExportStructured` to produce CSV, JSON and branded HTML check
+summaries alongside the existing text reports. Recovery Edition always produces
+JSON, CSV and HTML with a common RunId and compatible CSV column names; statuses
+remain edition-specific, and JSON check payloads differ. No health clearance
+is implied by either format.
+
+In recovery mode, explicitly select an offline Windows drive letter:
+
+```powershell
+.\SystemTester-Recovery.ps1 -ReportDir X:\PNWC-Logs -OfflineDrive D: -MaxEvents 50
+```
+
+Select the correct drive using volume inventory first. This collects candidate
+Windows kernel version and SYSTEM hive presence, BitLocker provider observations,
+crash dump metadata, up to 250 OEM INF files, and a bounded number of System and
+Application event records (no event message bodies). Missing providers or paths
+are reported as unavailable. No offline registry hive is mounted, no driver
+packages are loaded, and no encrypted drive is unlocked. This is not a full
+offline OS or malware analysis. Reports must be stored outside the selected
+drive; drive-letter aliases and concurrent remapping are not a forensic barrier.
+
+See [WinPE Builder](https://github.com/Pnwcomputers/PNWC-WinPE-Builder) for
+integration; test with disposable VM disks before customer use.
+
 ## Recovery Edition (WinPE companion)
 
 For authorized Windows deployment and recovery, the standalone
@@ -121,7 +147,7 @@ powershell.exe -NoProfile -NonInteractive -File .\SystemTester-Recovery.ps1 -Rep
 ```
 
 In WinPE, X: is normally volatile RAM; export needed reports before reboot.
-The JSON report is unique per invocation. Exit 0 means available queries
+The JSON, CSV and HTML bundle uses a unique identifier per invocation. Exit 0 means available queries
 completed (an empty device-problem list is valid); 2 means at least one
 provider or inventory is unavailable; 1 means setup or report failure.
 Do not treat any exit code as a health pass. Reports contain local system
