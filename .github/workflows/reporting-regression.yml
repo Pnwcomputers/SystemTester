@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - 'SystemTester.ps1'
+      - 'SystemTester-Recovery.ps1'
       - 'tests/reporting.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   push:
     branches: [main]
     paths:
       - 'SystemTester.ps1'
+      - 'SystemTester-Recovery.ps1'
       - 'tests/reporting.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   workflow_dispatch:
