@@ -104,6 +104,35 @@ A download manager for portable third-party test tools, built the same way as th
 
 ---
 
+## Recovery Edition (WinPE companion)
+
+For authorized Windows deployment and recovery, the standalone
+`SystemTester-Recovery.ps1` collects visible disk, partition, volume,
+firmware, CPU, memory, network adapter and device-problem inventory. It
+reports missing providers explicitly and does not make a hardware health
+or malware-clearance judgment. No Sysinternals binaries or downloads are
+required. It does not run benchmarks or stress tests, unlock drives, write
+to offline installations, or initiate network requests.
+
+Use an existing, explicitly chosen report folder on approved media:
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -File .\SystemTester-Recovery.ps1 -ReportDir X:\PNWC-Logs
+```
+
+In WinPE, X: is normally volatile RAM; export needed reports before reboot.
+The JSON report is unique per invocation. Exit 0 means available queries
+completed (an empty device-problem list is valid); 2 means at least one
+provider or inventory is unavailable; 1 means setup or report failure.
+Do not treat any exit code as a health pass. Reports contain local system
+information; review before sharing.
+
+The [PNWC WinPE Builder](https://github.com/Pnwcomputers/PNWC-WinPE-Builder)
+integration is optional and accepts a reviewed local copy and expected SHA-256.
+A full ADK build and VM/physical boot test remain required. Microsoft limits
+WinPE to [deployment and recovery](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-intro/);
+use the standard SystemTester suite under full Windows for validation.
+
 ## Automated reports and CSV export
 
 Double-click the launcher and select **2** for the full suite, or start it
