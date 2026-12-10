@@ -221,6 +221,10 @@ Selected offline observations are read-only and explicitly limited:
 | BitLocker | One selected volume; three status methods | Protection, conversion and lock status when the provider permits. No key or protector queries and no unlock. |
 | OEM INF files | 250 matching entries, `-MaxDriverFiles` | Nonrecursive file metadata, without parsing packages or loading drivers. |
 | Minidumps | 50 matching entries, `-MaxCrashFiles` | File metadata in enumeration order; no dump parsing and no newest-first claim. MEMORY.DMP is a separate fixed-file observation. |
+| Crash dump bug check headers | MEMORY.DMP plus 50 minidumps, `-MaxCrashFiles`; 96 bytes each | Bug check code and four parameters from kernel dump headers (`PAGEDU64`/`PAGEDUMP`). User-mode or short headers are reported as unrecognized. No symbols, stack or faulting module; a code is a lead, not a root cause. |
+| Shutdown, bug check and storage events | 50 records, `-MaxEvents` | System-log Kernel-Power 41, EventLog 6008, WER 1001, disk 7/11/51/153 and NTFS 55, newest first, metadata only. No match does not prove a healthy disk; a cleared log hides history. |
+| Startup Repair log | Last 64 KiB and 200 lines of `SrtTrail.txt` | Recorded Startup Repair text (UTF-16LE or UTF-8), control characters removed; truncation marked `Partial`. The log's own conclusions are not verified. |
+| Servicing markers | Three fixed files | Visibility, size and time of `WinSxS\pending.xml`, `WinSxS\reboot.xml` and `Logs\CBS\CBS.log`; contents are not opened. |
 | System/Application events | 50 records each, `-MaxEvents` | IDs and provider/time metadata; excludes messages and binary payloads. |
 | EFS attribute sample | 250 entries total, `-MaxEfsEntries` | Encrypted attributes in Users and immediate profile children only; deeper directories are omitted. No decryption or key search. |
 

@@ -29,6 +29,19 @@ interactive Windows handler. The suite now simulates an executable that
 disappears after preflight, preserving coverage of startup failure and stale
 native exit-code handling without invoking an invalid executable.
 
+### Recovery Edition 1.2.0 crash and boot evidence
+
+The offline suite adds generated dump files whose headers are written byte by
+byte (64-bit, 32-bit, user-mode `MDMP` and a 20-byte truncated header), a
+generated UTF-16LE Startup Repair log larger than the tail bound, a BOM-less
+UTF-8 log, generated servicing markers and a mocked event provider that records
+the fixed crash/storage XPath and simulates a rejected query. The header
+offsets follow the public `DUMP_HEADER64`/`DUMP_HEADER32` layouts. No real
+crash dump, Startup Repair log or event log was read, and the XPath selection
+has not been run against a real offline System log: a query the provider
+rejects is reported as `Unavailable`. Results for this revision come from the
+repository's Windows CI (both PowerShell editions), not a physical machine.
+
 BitLocker status queries follow Microsoft's read-only provider methods:
 [GetProtectionStatus](https://learn.microsoft.com/en-us/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume),
 [GetConversionStatus](https://learn.microsoft.com/en-us/windows/win32/secprov/getconversionstatus-win32-encryptablevolume),

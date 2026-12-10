@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Optional shared toolkit cases for both editions and bundled schema/status helpers; established standalone interfaces and process exits remain.
+- Recovery Edition 1.2.0 offline crash and boot evidence: bug check code and parameters decoded from the first 96 bytes of MEMORY.DMP and capped minidumps (64-bit `PAGEDU64` and 32-bit `PAGEDUMP` headers only), a fixed System-log selection of unexpected-shutdown, bug check and disk/NTFS error events, a bounded `SrtTrail.txt` tail, and visibility of pending servicing markers. All are read-only, bounded and report `Partial`/`Unavailable` rather than implying a clean result. No symbol resolution, stack analysis or root-cause verdict.
 - Recovery evidence module with bounded file/event/EFS samples, explicit truncation and partial status, fixed-file Windows candidate checks and read-only BitLocker lock/protection/conversion methods.
 - Disposable offline/provider fixtures and shared case report regression checks under Windows PowerShell 5.1 and PowerShell 7.
 - Optional per-check CSV export (`-ExportCsv`) and configurable artifact location (`-ReportDir`) for local or approved network report storage.

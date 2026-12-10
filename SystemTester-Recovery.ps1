@@ -119,6 +119,10 @@ try {
             } else { [pscustomobject]@{ Name = 'MEMORY.DMP'; Observation = 'Not visible; absence not verified' } }
         }
         Add-OfflineEvidence 'Offline minidump metadata' (Get-PnwcDirectoryEvidence -Path (Join-Path $windows 'Minidump') -Filter '*.dmp' -Limit $MaxCrashFiles)
+        Add-OfflineEvidence 'Offline crash dump bug check headers' (Get-PnwcCrashDumpEvidence -WindowsPath $windows -Limit $MaxCrashFiles)
+        Add-OfflineEvidence 'Offline shutdown, bug check and storage events' (Get-PnwcCrashStorageEventEvidence -Path (Join-Path $windows 'System32\winevt\Logs\System.evtx') -Limit $MaxEvents)
+        Add-OfflineEvidence 'Offline Startup Repair log tail' (Get-PnwcTextTailEvidence -Path (Join-Path $windows 'System32\LogFiles\Srt\SrtTrail.txt'))
+        Add-OfflineEvidence 'Offline servicing markers' (Get-PnwcServicingEvidence -WindowsPath $windows)
         Add-OfflineEvidence 'Offline OEM INF metadata' (Get-PnwcDirectoryEvidence -Path (Join-Path $windows 'INF') -Filter 'oem*.inf' -Limit $MaxDriverFiles)
         Add-OfflineEvidence 'Offline EFS attribute sample' (Get-PnwcEfsEvidence -Path (Join-Path ($OfflineDrive + '\') 'Users') -Limit $MaxEfsEntries)
         foreach ($log in @('System','Application')) {
@@ -134,7 +138,7 @@ try {
         CollectedUtc = $runUtc
         OfflineDrive = $OfflineDrive
         Environment = $(if ($pe) { 'WinPE' } else { 'Full Windows / unconfirmed PE' })
-        Scope = 'Recovery/deployment inventory; selected offline observations are limited and do not establish health, driver load state or malware clearance.'
+        Scope = 'Recovery/deployment inventory; selected offline observations are limited and do not establish health, driver load state, crash root cause or malware clearance.'
         Checks = $results.ToArray()
     }
     $base = Join-Path $dir.FullName ("SystemTester-Recovery-{0}-{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $runId)
@@ -154,7 +158,7 @@ try {
     if ($case) {
         $status = if ($nativeExitCode -eq 2) { 'Partial' } else { 'Succeeded' }
         $artifacts = @('.json','.csv','.html' | ForEach-Object { 'reports/' + [IO.Path]::GetFileName($base + $_) })
-        Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.1.0' -Status $status -Summary 'Read-only recovery inventory; bounded offline evidence, not a health clearance.' -Artifacts $artifacts -Details $report -NativeExitCode $nativeExitCode | Out-Null
+        Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.2.0' -Status $status -Summary 'Read-only recovery inventory; bounded offline evidence, not a health clearance.' -Artifacts $artifacts -Details $report -NativeExitCode $nativeExitCode | Out-Null
     }
     Write-Host "Report bundle: $base (.json, .csv, .html)"
     $results | Select-Object Name,Status,Error | Format-Table -Wrap -AutoSize | Out-Host
@@ -164,7 +168,7 @@ try {
     $failureMessage = $_.Exception.Message
     if ($case) {
         try {
-            Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.1.0' -Status Failed -Summary 'Recovery inventory did not complete; retained reports may be incomplete.' -Details @{ Error = $failureMessage } -NativeExitCode 1 | Out-Null
+            Write-PnwcStageResult -CaseDirectory $case.CaseDirectory -Tool 'SystemTester-Recovery' -ToolVersion '1.2.0' -Status Failed -Summary 'Recovery inventory did not complete; retained reports may be incomplete.' -Details @{ Error = $failureMessage } -NativeExitCode 1 | Out-Null
         } catch { Write-Warning ('Failed to record case failure: ' + $_.Exception.Message) }
     }
     Write-Error -Message ("Recovery inventory failed: " + $failureMessage) -ErrorAction Continue
