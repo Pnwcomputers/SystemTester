@@ -8,7 +8,8 @@ param(
     [string]$DownloadTool = "",      # Extra Test Tools: "Menu", "List", "All" or catalog key(s), comma-separated
     [string]$DownloadDir = "",      # target directory for downloaded files
     [string]$ReportDir = "",        # optional filesystem path for report output
-    [switch]$ExportCsv              # opt-in machine-readable check ledger
+    [switch]$ExportCsv,             # opt-in machine-readable check ledger
+    [switch]$ExportStructured       # CSV, JSON, and HTML check summaries
 )
 
 # Constants
@@ -2347,7 +2348,9 @@ function Write-SystemTestReportBundle {
         [string]$RunId,
         [string[]]$Summary,
         [string[]]$Detail,
-        [string[]]$Csv
+        [string[]]$Csv,
+        [string[]]$Json,
+        [string[]]$Html
     )
     $utf8 = [System.Text.UTF8Encoding]::new($true)
     $items = @(
@@ -2357,6 +2360,9 @@ function Write-SystemTestReportBundle {
     if ($Csv -and $Csv.Count -gt 0) {
         $items += @{ Name="SystemTest_Checks_$RunId.csv"; Lines=$Csv }
     }
+
+    if ($Json) { $items += @{ Name="SystemTest_Checks_$RunId.json"; Lines=$Json } }
+    if ($Html) { $items += @{ Name="SystemTest_Checks_$RunId.html"; Lines=$Html } }
 
     $staging = Join-Path $Directory ".systemtest-$([guid]::NewGuid().ToString('N')).tmp"
     $published = @()
@@ -2907,9 +2913,9 @@ function New-Report {
 
     # Save reports
     try {
-        $csv = $null
-        if ($ExportCsv) {
-            $csv = $script:TestResults | ForEach-Object {
+        $csv = $null; $json = $null; $html = $null
+        if ($ExportCsv -or $ExportStructured) {
+            $ledger = @($script:TestResults | ForEach-Object {
                 [pscustomobject][ordered]@{
                     SchemaVersion = 1
                     RunId = $timestamp
@@ -2920,9 +2926,15 @@ function New-Report {
                     DurationMs = [math]::Round($_.Duration)
                     NativeExitCode = $_.ExitCode
                 }
-            } | ConvertTo-Csv -NoTypeInformation
+            })
+            $csv = $ledger | ConvertTo-Csv -NoTypeInformation
+            if ($ExportStructured) {
+                $json = [pscustomobject]@{ SchemaVersion = 1; RunId = $timestamp; CollectedUtc = $runUtc.ToString("o"); Environment = 'Full Windows'; Scope = 'Execution statuses, not a health verdict'; Checks = $ledger } | ConvertTo-Json -Depth 6
+                $rows = $ledger | Select-Object Tool,Description,Status,DurationMs,NativeExitCode | ConvertTo-Html -Fragment
+                $html = ConvertTo-Html -Title 'PNWC SystemTester' -Head '<style>body{font:15px Arial;margin:32px;color:#162b40}table{border-collapse:collapse}td,th{padding:8px;border:1px solid #ccc}th{background:#e3eef5}</style>' -Body (@('<h1>Pacific Northwest Computers | SystemTester</h1>','<p>Execution results are not a health verdict. Review the detailed report.</p>') + $rows)
+            }
         }
-        $paths = Write-SystemTestReportBundle -Directory $ReportsDir -RunId $timestamp -Summary $cleanReport -Detail $detailedReport -Csv $csv
+        $paths = Write-SystemTestReportBundle -Directory $ReportsDir -RunId $timestamp -Summary $cleanReport -Detail $detailedReport -Csv $csv -Json $json -Html $html
 
         $cleanSize = [math]::Round((Get-Item -LiteralPath $cleanPath).Length/1KB,1)
         $detailSize = [math]::Round((Get-Item -LiteralPath $detailedPath).Length/1KB,1)
@@ -2931,7 +2943,8 @@ function New-Report {
         Write-Host "Reports saved:" -ForegroundColor Green
         Write-Host "  Clean:    $cleanPath ($cleanSize KB)" -ForegroundColor White
         Write-Host "  Detailed: $detailedPath ($detailSize KB)" -ForegroundColor White
-        if ($ExportCsv) { Write-Host "  CSV:      $($paths[2])" -ForegroundColor White }
+        if ($ExportCsv -or $ExportStructured) { Write-Host "  CSV:      $($paths[2])" -ForegroundColor White }
+        if ($ExportStructured) { Write-Host "  JSON:     $($paths[3])"; Write-Host "  HTML:     $($paths[4])" }
         Write-Host ""
 
         if (-not $AutoRun) {
