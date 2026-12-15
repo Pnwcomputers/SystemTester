@@ -103,6 +103,8 @@ Place downloaded tools in the `Tools\` subfolder next to `SystemTester.ps1`.
 
 Use batch launcher **Menu Option 7** (or PS menu option 22) to download portable builds of CrystalDiskInfo, CrystalDiskMark, LibreHardwareMonitor, Prime95 and BlueScreenView from their official sources. CPU-Z and HWiNFO64 open their download pages instead, because of their vendors' terms. Each tool goes into its own folder under `Tools\`.
 
+From the same menu, run a downloaded tool with `R` and its number (for example `R1`), check for newer versions with `U`, and verify downloaded tools with `V`. Run ALL (and `-AutoRun`) adds CrystalDiskInfo SMART health and BlueScreenView crash dumps to the report when those two are downloaded and SystemTester runs as administrator.
+
 Unattended:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\SystemTester.ps1 -DownloadTool All

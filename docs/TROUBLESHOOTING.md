@@ -10,6 +10,9 @@
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
 | GPU tests all SKIPPED | Install NVIDIA/AMD drivers; nvidia-smi ships with NVIDIA drivers |
 | Extra Test Tools download fails | Disconnect any TLS-inspecting VPN/proxy and retry (these downloads keep certificate checks on). A "SHA-256 mismatch" means the file was not the expected release - nothing is kept. For a newer vendor release, update the URL and hash in `$script:ExtraToolCatalog`. Manual link is printed on failure |
+| Extra tool says "NOT STARTED - integrity check failed" | The tool's EXE no longer matches the hash recorded at download, or its signature is wrong. Re-download it from Extra Test Tools (choose its number). Tools downloaded with v3.2 show "no EXE hash recorded" until re-downloaded once |
+| BlueScreenView download says "SHA-256 mismatch" right after a NirSoft update | NirSoft's hash page can lag a few minutes behind a new release. Retry later |
+| CrystalDiskInfo / BlueScreenView SKIPPED in the report | Download them first (Option 7) and run SystemTester as administrator |
 
 ---
 

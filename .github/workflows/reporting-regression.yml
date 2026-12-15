@@ -9,6 +9,7 @@ on:
       - 'toolkit/**'
       - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
+      - 'tests/extratools.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - 'toolkit/**'
       - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
+      - 'tests/extratools.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   workflow_dispatch:
 
@@ -39,6 +41,12 @@ jobs:
       - name: PowerShell 7 fixtures
         shell: pwsh
         run: ./tests/reporting.Tests.ps1
+      - name: Windows PowerShell 5.1 extra tools fixtures
+        shell: powershell
+        run: ./tests/extratools.Tests.ps1
+      - name: PowerShell 7 extra tools fixtures
+        shell: pwsh
+        run: ./tests/extratools.Tests.ps1
       - name: Windows PowerShell 5.1 offline fixtures
         shell: powershell
         run: ./tests/offline.Tests.ps1

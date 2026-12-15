@@ -10,7 +10,7 @@ setlocal enableextensions enabledelayedexpansion
 :: Constants
 set "MIN_ZIP_SIZE=10000000"
 set "DOWNLOAD_TIMEOUT_SEC=180"
-set "SCRIPT_VERSION=3.2"
+set "SCRIPT_VERSION=3.3"
 set "_EMPTY_INPUT=0"
 set "_NO_INPUT="
 if not defined ST_DEBUG set "ST_DEBUG=0"
@@ -159,7 +159,7 @@ echo 3. Fix PowerShell Execution Policy
 echo 4. Verify Tool Integrity (Signatures)
 echo 5. Download/Update Sysinternals Suite
 echo 6. GPU Testing Tools Manager
-echo 7. Download Extra Test Tools (CrystalDiskInfo, CPU-Z, ...)
+echo 7. Extra Test Tools - download / run / update (CrystalDiskInfo, CPU-Z, ...)
 echo 8. Help / Troubleshooting
 echo 9. Exit
 echo.
@@ -408,12 +408,12 @@ pause
 goto MENU
 
 :EXTRA_TOOLS
-:: Extra Test Tools download manager (v3.2). All logic lives in the PS1
-:: (Invoke-ExtraToolDownload) so no PowerShell code has to survive cmd.exe
+:: Extra Test Tools (v3.3: download, run, verify, update check). All logic
+:: lives in the PS1 (Invoke-ExtraToolDownload) so no PowerShell code has to survive cmd.exe
 :: escaping. Tools land in %SCRIPT_DIR%\Tools\<ToolName>\ as portable builds.
 cls
 echo ========================================================
-echo        EXTRA TEST TOOLS - DOWNLOAD MANAGER
+echo        EXTRA TEST TOOLS - DOWNLOAD / RUN
 echo ========================================================
 echo.
 echo Downloads portable builds of third-party test tools from
@@ -882,7 +882,17 @@ echo ========================================================
 echo         HELP / TROUBLESHOOTING GUIDE v%SCRIPT_VERSION%
 echo ========================================================
 echo.
-echo NEW IN v3.2:
+echo NEW IN v3.3:
+echo   - Extra Test Tools are now part of the test suite: run any downloaded
+echo     tool from Option 7 with R^<number^> ^(e.g. R1^), re-verify them with
+echo     Option 4, and check for newer versions with U
+echo   - Run ALL / AutoRun / PS menu 23 add an extra-tools inventory plus
+echo     CrystalDiskInfo SMART health and BlueScreenView crash-dump results
+echo     to the report ^(admin; tools must be downloaded first^)
+echo   - Browser-only tools ^(CPU-Z, HWiNFO64^) are reported as "page opened"
+echo     until you extract them into their Tools folder
+echo.
+echo PREVIOUS (v3.2):
 echo   - Extra Test Tools download manager ^(Main Menu Option 7, also PS
 echo     Menu Option 22^): portable CrystalDiskInfo, CrystalDiskMark, CPU-Z,
 echo     LibreHardwareMonitor and more, from official sources, into Tools\
@@ -891,7 +901,7 @@ echo     provides a hash, and its main EXE signature-checked
 echo   - Scripted use: SystemTester.ps1 -DownloadTool All ^(or a tool key^)
 echo   - Help moved to Option 8, Exit to Option 9
 echo.
-echo PREVIOUS (v3.1):
+echo OLDER (v3.1):
 echo   - Threat scan is now self-aware: the Event Log audit no longer flags
 echo     its OWN PowerShell script blocks, and Defender detections that fire
 echo     on this tool's own content are separated from real external threats

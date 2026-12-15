@@ -30,7 +30,7 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 * **Malware Triage Layer:** Automated signature checks, system-process masquerade detection, unsigned DLL scanning, and VirusTotal hash lookups.
 * **Event Log Threat Audit:** Native audit analyzing Defender history, security service crashes, event log clearing, and suspicious PowerShell execution.
 * **GUI Launcher Integration:** One-key launching of pre-configured Process Explorer and Autoruns instances with EULAs pre-accepted and threat filters enabled.
-* **Extra Test Tools Downloads:** Fetches portable disk, sensor, stress-test and BSOD tools from their official sources, with SHA-256 and signature checks (Main Menu Option 7).
+* **Extra Test Tools:** Downloads portable disk, sensor, stress-test and BSOD tools from their official sources with SHA-256 and signature checks, runs them from the menu, re-verifies them, and adds CrystalDiskInfo SMART health and BlueScreenView crash-dump results to the report (Main Menu Option 7).
 * **Self-Aware Detection Filtering:** Smart script block and path filtering prevents the toolkit from flagging its own execution during scans.
 
 ---
@@ -41,13 +41,13 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 
 | Option | Command | Description |
 | :--- | :--- | :--- |
-| **1** | Run Interactive Menu | Opens the primary PowerShell sub-menu (options 1–22) for targeted testing and threat triage. |
+| **1** | Run Interactive Menu | Opens the primary PowerShell sub-menu (options 1–23) for targeted testing and threat triage. |
 | **2** | Run ALL Tests Automatically | Launches the entire diagnostic suite sequentially in zero-touch automated mode. |
 | **3** | Fix PowerShell Execution Policy | Resolves local execution policy restrictions blocking PowerShell script execution. |
-| **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries to verify authenticity. |
+| **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries, then re-checks each downloaded extra test tool against the SHA-256 recorded at download and its signature. |
 | **5** | Download/Update Sysinternals Suite | Automatically fetches or updates the required Sysinternals toolkit binaries. |
 | **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. |
-| **7** | Download Extra Test Tools | Downloads portable third-party test tools (disk health, disk speed, sensors, CPU/RAM stress, BSOD analysis) from their official sources into `Tools\`. |
+| **7** | Extra Test Tools | Downloads, runs and update-checks portable third-party test tools (disk health, disk speed, sensors, CPU/RAM stress, BSOD analysis) kept in `Tools\`. |
 | **8** | Help / Troubleshooting | Displays common error resolutions, execution policy guides, and usage details. |
 | **9** | Exit | Safely closes the utility launcher. |
 
@@ -58,30 +58,39 @@ A zero-dependency PowerShell solution that runs a comprehensive, curated set of 
 | Option | Category | Description |
 | :--- | :--- | :--- |
 | **1–15** | Hardware & System Diagnostics | Storage health, memory stress, CPU benchmarks, driver checks, and network performance. |
-| **16** | Full Suite Execution | Zero-touch sequential execution of all sub-menu diagnostic tests. |
+| **16** | Full Suite Execution | Zero-touch sequential execution of all sub-menu diagnostic tests, including the extra tools checks (23). |
 | **17–18** | Reports & Maintenance | Custom report generation, log cleanup, and workspace reset tools. |
 | **19** | Malware & Threat Scan | Standalone 4-pass triage scan (Autoruns, Process Explorer, ListDLLs, Event Audit). |
 | **20** | GUI Threat Launchers | Pre-configured Process Explorer & Autoruns threat-hunting shortcuts. |
 | **21** | Event Log Threat Audit | Standalone 14-day lookback audit for high-signal indicators of compromise (IoCs). |
-| **22** | Download Extra Test Tools | Same download manager as Main Launcher Option 7. |
+| **22** | Extra Test Tools | Same download / run / update menu as Main Launcher Option 7. |
+| **23** | Extra Tools Checks | Inventory and integrity of downloaded extra tools, CrystalDiskInfo SMART health and BlueScreenView crash dumps, saved into the report. |
 
 ---
 
 ## 🧰 Extra Test Tools (Main Menu Option 7)
 
-A download manager for portable third-party test tools, built the same way as the Sysinternals download: official sources only, nothing is installed, and everything stays on the drive under `Tools\<ToolName>\`.
+Portable third-party test tools that work as part of SystemTester: downloaded from official sources (nothing is installed), kept on the drive under `Tools\<ToolName>\`, run from the same menu, re-verified by Option 4, and included in Run ALL and the report.
 
-| Tool | Use | Source | License |
-| :--- | :--- | :--- | :--- |
-| CrystalDiskInfo | SMART health, temperature and wear | Official CrystalMark project on SourceForge | MIT |
-| CrystalDiskMark | Disk read/write benchmark | Official CrystalMark project on SourceForge | MIT |
-| LibreHardwareMonitor | Live temps, fans, voltages, clocks | GitHub releases (latest) | MPL-2.0 |
-| Prime95 | CPU / cache / RAM torture test | mersenne.org download link | GIMPS EULA |
-| BlueScreenView | Which driver caused each BSOD | nirsoft.net | NirSoft freeware |
-| CPU-Z | CPU, board and memory details | Opens cpuid.com (CPUID's terms forbid automated requests) | Freeware |
-| HWiNFO64 | Full hardware inventory and sensors | Opens hwinfo.com (free version is 14-day evaluation for commercial use) | Freeware / Pro |
+| Tool | Use | Source | License | In the report |
+| :--- | :--- | :--- | :--- | :--- |
+| CrystalDiskInfo | SMART health, temperature and wear | Official CrystalMark project on SourceForge | MIT | Yes: health status per drive (`/CopyExit`) |
+| CrystalDiskMark | Disk read/write benchmark | Official CrystalMark project on SourceForge | MIT | Run from menu |
+| LibreHardwareMonitor | Live temps, fans, voltages, clocks | GitHub releases (latest) | MPL-2.0 | Run from menu (asks for admin) |
+| Prime95 | CPU / cache / RAM torture test | mersenne.org download link | GIMPS EULA | Run from menu (asks first: heavy heat) |
+| BlueScreenView | Which driver caused each BSOD | nirsoft.net | NirSoft freeware | Yes: crash dumps and blamed drivers (`/stext`) |
+| CPU-Z | CPU, board and memory details | Opens cpuid.com (CPUID's terms forbid automated requests) | Freeware | Run from menu once extracted |
+| HWiNFO64 | Full hardware inventory and sensors | Opens hwinfo.com (free version is 14-day evaluation for commercial use) | Freeware / Pro | Run from menu once extracted |
 
-**Verification on every download:** minimum size check, SHA-256 check (GitHub release digest, or a hash pinned in the catalog), and an Authenticode check on the main EXE. A hash mismatch or a tampered signature (`HashMismatch`) deletes the download. Each tool folder gets a `SOURCE.txt` recording the URL, version, hash and signature result.
+**In the menu:** type a tool's number to download or update it (`1` or `1,3`), `R` and its number to run it (`R1`), `A` for every automatic tool, `U` to check official sources for newer versions, `V` to verify downloaded tools, and `O` to open the `Tools` folder. `[OK]` marks a downloaded tool. CPU-Z and HWiNFO64 only open their download page; they count as "page opened", not installed, until you extract their ZIP into the folder the menu shows.
+
+**Verification on every download:** minimum size check; SHA-256 against the GitHub release digest, NirSoft's published hash page (BlueScreenView), or a hash pinned in the catalog (CrystalDiskInfo, CrystalDiskMark, Prime95); and an Authenticode check on the main EXE. A hash mismatch or a tampered signature (`HashMismatch`) deletes the download. CrystalDiskInfo and CrystalDiskMark must also be signed by `CrystalMark Inc.`; an unsigned EXE or another publisher fails the install. Each tool folder gets a `SOURCE.txt` with the URL, version, download hash, main EXE hash and signature result.
+
+**After download:** Option 4 and every launch re-check the main EXE against the hash in `SOURCE.txt` and its signature. A tool that fails is not started and is flagged in the report. Tools downloaded with v3.2 have no EXE hash recorded yet; re-download them once to enable that check.
+
+**In the report (Run ALL, AutoRun, sub-menu 23):** an inventory of downloaded tools with their integrity state, CrystalDiskInfo's health status per drive, and BlueScreenView's crash-dump count and blamed drivers. Both tools need administrator rights and are skipped, with a note, when they are not downloaded. CrystalDiskInfo Caution/Bad drives and any crash dumps add recommendations.
+
+**Newer versions:** CrystalDiskInfo, CrystalDiskMark and Prime95 download a pinned version whose SHA-256 is in the catalog. Before each download, and with `U`, SystemTester checks SourceForge and mersenne.org and says when a newer release is out. It still downloads the pinned, hash-checked version; a newer one needs an updated catalog entry or a newer SystemTester release. LibreHardwareMonitor and BlueScreenView always fetch the newest release.
 
 **Scripted use:**
 
@@ -90,9 +99,11 @@ A download manager for portable third-party test tools, built the same way as th
 .\SystemTester.ps1 -DownloadTool All                             # every automatic tool
 .\SystemTester.ps1 -DownloadTool CrystalDiskInfo,Prime95          # specific tools
 .\SystemTester.ps1 -DownloadTool All -DownloadDir D:\Tools         # custom folder
+.\SystemTester.ps1 -DownloadTool Verify                          # re-check downloaded tools (exit 1 on a problem)
+.\SystemTester.ps1 -DownloadTool Updates                         # newer versions? (exit 1 if one is out)
 ```
 
-**Adding a tool:** add one `[ordered]@{ ... }` entry to `$script:ExtraToolCatalog` in `SystemTester.ps1` (field list is documented above the catalog). Only add tools whose license allows free commercial use and scripted download from an official URL.
+**Adding a tool:** add one `[ordered]@{ ... }` entry to `$script:ExtraToolCatalog` in `SystemTester.ps1` (field list is documented above the catalog). Only add tools whose license allows free commercial use and scripted download from an official URL. Set `Signer` only to the publisher read from the vendor's own signed EXE.
 
 ---
 
