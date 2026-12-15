@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reports keep non-ASCII output, use unique run IDs and stage writes before publication to avoid overwriting earlier evidence and minimize incomplete bundles.
 
 ### 🧪 CI
+- **Markdown Link Check** (#38): checks every file instead of stopping at the first error, then lists each dead link with its file in the log and the job summary. All links in the repo pass as of this release; the last failure (Dec 10, a WinPE Builder `docs/OPERATIONS.md` link) was already fixed by pinning it to a commit.
 - New `tests/extratools.Tests.ps1` (Windows PowerShell 5.1 and PowerShell 7) covers hash-page parsing, update-version comparison, install/verify state from fixture folders and the report section.
 
 ---
