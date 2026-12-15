@@ -3342,7 +3342,7 @@ $script:ExtraToolCatalog = @(
         RunAsAdmin = $true
         License = "MPL-2.0 (free, incl. commercial use)"
         Homepage = "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor"
-        Note = "Run as Administrator for full sensor access. Needs .NET Framework 4.7.2+."
+        Note = "Run as Administrator for full sensor access. Needs .NET Framework 4.7.2+. While its PawnIO driver is missing it asks on every start to install it: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes (the one exception to nothing being installed); Cancel still opens the tool, but CPU temps/clocks and motherboard fans/voltages may be missing."
     }
     [ordered]@{
         Key = "Prime95"; Name = "Prime95 30.19b20"; Category = "CPU/RAM stress"

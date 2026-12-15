@@ -110,13 +110,15 @@ Portable third-party test tools that work as part of SystemTester: downloaded fr
 | :--- | :--- | :--- | :--- | :--- |
 | CrystalDiskInfo | SMART health, temperature and wear | Official CrystalMark project on SourceForge | MIT | Yes: health status per drive (`/CopyExit`) |
 | CrystalDiskMark | Disk read/write benchmark | Official CrystalMark project on SourceForge | MIT | Run from menu |
-| LibreHardwareMonitor | Live temps, fans, voltages, clocks | GitHub releases (latest) | MPL-2.0 | Run from menu (asks for admin) |
+| LibreHardwareMonitor | Live temps, fans, voltages, clocks | GitHub releases (latest) | MPL-2.0 | Run from menu (asks for admin; may offer to install the PawnIO driver, see below) |
 | Prime95 | CPU / cache / RAM torture test | mersenne.org download link | GIMPS EULA | Run from menu (asks first: heavy heat) |
 | BlueScreenView | Which driver caused each BSOD | nirsoft.net | NirSoft freeware | Yes: crash dumps and blamed drivers (`/stext`) |
 | CPU-Z | CPU, board and memory details | Opens cpuid.com (CPUID's terms forbid automated requests) | Freeware | Run from menu once extracted |
 | HWiNFO64 | Full hardware inventory and sensors | Opens hwinfo.com (free version is 14-day evaluation for commercial use) | Freeware / Pro | Run from menu once extracted |
 
 **In the menu:** type a tool's number to download or update it (`1` or `1,3`), `R` and its number to run it (`R1`), `A` for every automatic tool, `U` to check official sources for newer versions, `V` to verify downloaded tools, and `O` to open the `Tools` folder. `[OK]` marks a downloaded tool. CPU-Z and HWiNFO64 only open their download page; they count as "page opened", not installed, until you extract their ZIP into the folder the menu shows.
+
+**LibreHardwareMonitor and the PawnIO driver:** LibreHardwareMonitor reads CPU and motherboard sensors through the PawnIO kernel driver. As of v0.9.6, while PawnIO is not installed it asks on every start "PawnIO is not installed, do you want to install it?" (and asks to update a PawnIO older than 2.0). **OK** runs the PawnIO installer bundled in LibreHardwareMonitor, which installs a kernel driver that stays on the machine after the tool closes. This is the one exception to "nothing is installed". **Cancel** still opens the tool, but readings that go through PawnIO, such as CPU temperatures and clocks and motherboard fans and voltages, may be missing. The same note is shown before the tool is downloaded or started.
 
 **Verification on every download:** minimum size check; SHA-256 against the GitHub release digest, NirSoft's published hash page (BlueScreenView), or a hash pinned in the catalog (CrystalDiskInfo, CrystalDiskMark, Prime95); and an Authenticode check on the main EXE. A hash mismatch or a tampered signature (`HashMismatch`) deletes the download. CrystalDiskInfo and CrystalDiskMark must also be signed by `CrystalMark Inc.`; an unsigned EXE or another publisher fails the install. Each tool folder gets a `SOURCE.txt` with the URL, version, download hash, main EXE hash and signature result.
 
