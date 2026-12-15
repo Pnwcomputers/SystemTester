@@ -35,7 +35,30 @@ jobs:
 
       # .markdown-link-check.json sets per-link timeouts, retries on 429, and
       # accepts 403 from download sites that block CI runners as bots.
+      # Checks every file (does not stop at the first failure), then lists
+      # each dead link with its file in the log and the job summary.
       - name: Run markdown-link-check on all Markdown files
+        shell: bash
         run: |
-          find . -name "*.md" -not -path "./.git/*" -print0 \
-            | xargs -0 -n1 markdown-link-check -q -c .markdown-link-check.json
+          failed=0
+          : > dead-links.txt
+          while IFS= read -r -d '' f; do
+            if ! out=$(markdown-link-check -q -c .markdown-link-check.json "$f" 2>&1); then
+              failed=1
+              echo "$out"
+              echo "$out" | grep -E '\[✖\]' | sed "s|^ *|$f: |" >> dead-links.txt || true
+            fi
+          done < <(find . -name "*.md" -not -path "./.git/*" -not -path "./node_modules/*" -print0 | sort -z)
+          if [ "$failed" -ne 0 ]; then
+            {
+              echo "### Broken Markdown links"
+              echo
+              echo "Fix each link at its source, or add it to ignorePatterns in .markdown-link-check.json only if the page works in a browser but blocks CI."
+              echo
+              sed 's/^/- /' dead-links.txt
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Broken Markdown links found:"
+            cat dead-links.txt
+            exit 1
+          fi
+          echo "All Markdown links OK."

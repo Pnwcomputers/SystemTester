@@ -218,6 +218,10 @@ function Test-ToolVerification {
         }
     }
     Write-Host ""
+
+    # Extra test tools (launcher Option 7 / menu 22): main EXE against the
+    # SHA-256 recorded at download, plus Authenticode.
+    Test-ExtraToolVerification -ToolsRoot (Join-Path $ScriptRoot "Tools") | Out-Null
 }
 
 # Initialize environment
@@ -2531,6 +2535,34 @@ function New-Report {
         }
     }
 
+    # === EXTRA TEST TOOLS (v3.3) ===
+    $xInv = $script:TestResults | Where-Object {$_.Tool -eq "ExtraTools-Inventory"} | Select-Object -Last 1
+    $xCdi = $script:TestResults | Where-Object {$_.Tool -eq "ExtraTools-CrystalDiskInfo"} | Select-Object -Last 1
+    $xBsv = $script:TestResults | Where-Object {$_.Tool -eq "ExtraTools-BlueScreenView"} | Select-Object -Last 1
+    if ($xInv -or $xCdi -or $xBsv) {
+        $cleanReport += ""
+        $cleanReport += "EXTRA TEST TOOLS:"
+        if ($xInv) {
+            # Counts and one line per tool; stop before the closing GUI-tools note
+            ($xInv.Output -split "`n") | Where-Object { $_ -match '^(Installed:|Integrity problems:|\s+\[)' } |
+                ForEach-Object { $cleanReport += "  $($_.Trim())" }
+        }
+        foreach ($x in @($xCdi, $xBsv)) {
+            if (-not $x) { continue }
+            $label = if ($x.Tool -eq "ExtraTools-CrystalDiskInfo") { "CrystalDiskInfo" } else { "BlueScreenView" }
+            if ($x.Status -ne "SUCCESS") {
+                $first = (($x.Output -split "`n") | Select-Object -First 1)
+                $cleanReport += "  ${label}: $($x.Status) - $first"
+                continue
+            }
+            # Summary = lines before the first blank line
+            foreach ($line in ($x.Output -split "`n")) {
+                if (-not $line.Trim()) { break }
+                $cleanReport += "  ${label}: $($line.Trim())"
+            }
+        }
+    }
+
     # ========================================
     # ENHANCED RECOMMENDATIONS ENGINE
     # ========================================
@@ -2743,6 +2775,23 @@ function New-Report {
         $recommendations += "  -> Test RAM with Windows Memory Diagnostic"
         $recommendations += "  -> Update BIOS/UEFI firmware"
         $recommendations += "  -> Check for overheating issues"
+    }
+
+    # === EXTRA TEST TOOLS (v3.3) ===
+    if ($xInv -and $xInv.Output -match "Integrity problems: (\d+)" -and [int]$matches[1] -gt 0) {
+        $recommendations += "* WARNING: $($matches[1]) downloaded extra test tool(s) failed integrity checks"
+        $recommendations += "  -> Do not run them; re-download from Extra Test Tools (launcher Option 7 / menu 22)"
+    }
+    if ($xCdi -and $xCdi.Output -match "Disks flagged Caution/Bad: (\d+)" -and [int]$matches[1] -gt 0) {
+        $recommendations += "* CRITICAL: CrystalDiskInfo rates $($matches[1]) drive(s) Caution or Bad"
+        $recommendations += "  -> BACKUP DATA IMMEDIATELY"
+        $recommendations += "  -> Review the SMART attributes in the detailed report"
+        $recommendations += "  -> Consider drive replacement"
+    }
+    if ($xBsv -and $xBsv.Output -match "Crash dumps found: (\d+)" -and [int]$matches[1] -gt 0) {
+        $recommendations += "* WARNING: $($matches[1]) BSOD crash dump(s) found"
+        $recommendations += "  -> Check the drivers BlueScreenView blames (detailed report)"
+        $recommendations += "  -> Update or roll back those drivers; test RAM if crashes vary"
     }
 
     # === MALWARE / THREAT INDICATORS (v3.0) ===
@@ -3108,16 +3157,20 @@ function Invoke-FileDownload {
     return $result
 }
 
-# Fetch a small text/JSON document (used for the GitHub "latest release" API).
+# Fetch a small text/JSON document (GitHub "latest release" API, update checks,
+# publisher hash pages).
 # curl.exe first, then Invoke-WebRequest. Returns $null on failure.
 function Get-WebText {
-    param([Parameter(Mandatory)][string]$Url)
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [string]$Accept = "application/vnd.github+json"
+    )
 
     $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($curlCmd) {
         $text = & $curlCmd.Source --silent --show-error --location --fail --max-time 30 `
             --user-agent "SystemTester/$script:VERSION" `
-            --header "Accept: application/vnd.github+json" $Url 2>$null
+            --header "Accept: $Accept" $Url 2>$null
         if ($LASTEXITCODE -eq 0 -and $text) { return ($text -join "`n") }
     }
 
@@ -3129,7 +3182,7 @@ function Get-WebText {
         [Net.ServicePointManager]::SecurityProtocol = $proto
         $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 30 `
             -UserAgent "SystemTester/$script:VERSION" `
-            -Headers @{ Accept = "application/vnd.github+json" } -ErrorAction Stop
+            -Headers @{ Accept = $Accept } -ErrorAction Stop
         return $resp.Content
     } catch {
         return $null
@@ -3198,35 +3251,53 @@ function Invoke-GPUToolDownload {
 
 
 # =============================================================================
-# EXTRA TEST TOOLS - download manager (Batch Menu Option 7 / PS Menu Option 22)
+# EXTRA TEST TOOLS (Batch Menu Option 7 / PS Menu Option 22)
+#   download, verify, re-check, run, update-check, and report integration
 # =============================================================================
 # Each tool is installed portable (no installer is run) into its own folder:
 #   Tools\<Key>\...            extracted package
-#   Tools\<Key>\SOURCE.txt     where it came from, version, SHA-256, signature
+#   Tools\<Key>\SOURCE.txt     where it came from, version, SHA-256 of the
+#                              download and of the main EXE, signature result
 #
-# Verification, in order:
+# Verification at download, in order:
 #   1. Minimum file size (catches HTML error pages saved as the download)
-#   2. SHA-256 - from the GitHub release asset digest when the tool is
-#      published on GitHub, or a pinned hash in the catalog entry. A mismatch
+#   2. SHA-256 - from the GitHub release asset digest, the publisher's own
+#      hash page (HashPage), or a hash pinned in the catalog entry. A mismatch
 #      deletes the file and fails the install.
 #   3. Authenticode signature on the main EXE. HashMismatch (tampered binary)
-#      fails the install; an unexpected signer or an unsigned binary is
-#      reported as a warning so the tech can decide.
+#      fails the install. When the entry names its publisher (Signer), an
+#      unsigned EXE or a different signer also fails the install.
+#
+# After download:
+#   - Option 4 (Test-ToolVerification) and every launch/report re-check the
+#     main EXE against the SHA-256 recorded in SOURCE.txt and its signature.
+#   - Interactive menu 16/23 and -AutoRun include Test-ExtraTools: an
+#     inventory, plus CrystalDiskInfo (/CopyExit) and BlueScreenView (/stext)
+#     results captured into the report. Other tools are GUI-only and are
+#     launched from the Extra Tools menu (R<number>).
 #
 # Catalog fields:
 #   Key          short id used on the command line (-DownloadTool <Key>)
 #   Name/Category/Description   menu text
-#   Source       "GitHub" (resolve latest release via API) or "Direct"
+#   Source       "GitHub" (resolve latest release via API), "Direct" or "Browser"
 #   GitHubRepo   owner/repo                     (Source = GitHub)
 #   AssetPattern regex matched against the release asset file name
 #   Url/FileName fixed download URL and file name (Source = Direct)
-#   Package      "zip" (extracted) or "exe" (copied as-is)
+#   Package      "zip" (extracted), "exe" (copied as-is) or "browser"
 #   MinBytes     smallest plausible download size
 #   Sha256       optional pinned hash for Direct downloads
+#   HashPage     optional publisher page listing the current SHA-256 of FileName
 #   Exe          main executable, relative to Tools\<Key>\ (wildcards OK)
-#   Signer       optional regex for the expected Authenticode signer subject
+#   Signer       optional regex for the expected Authenticode signer subject.
+#                Only set where the signer was read from the vendor's signed EXE.
+#   Version      pinned version (Direct downloads)
+#   UpdateCheck  "SourceForge" (best_release.json of SourceForgeProject) or
+#                "Mersenne" (mersenne.org download page) - newer-version notice
+#   RunAsAdmin   launch elevated (UAC prompt when SystemTester is not elevated)
+#   ConfirmRun   ask before launching (stress tests)
 #   License      license summary shown before download
 #   Homepage     official page (manual fallback)
+#   Note         shown before download and before launch
 # =============================================================================
 $script:ExtraToolCatalog = @(
     # --- Automatic downloads (license allows free commercial use; vendor/official host) ---
@@ -3240,6 +3311,9 @@ $script:ExtraToolCatalog = @(
         FileName = "CrystalDiskInfo9_9_5.zip"; MinBytes = 5MB
         Sha256 = "1A4CB60B54F721ACD878046FD248E911718662450EC843C717D2608A7B5CE4D7"
         Exe = "DiskInfo64.exe"
+        # Signer read from DiskInfo64.exe in the 9.9.5 zip (GlobalSign EV code signing).
+        Signer = 'CN=CrystalMark Inc\.'
+        UpdateCheck = "SourceForge"; SourceForgeProject = "crystaldiskinfo"
         License = "MIT (free, incl. commercial use)"
         Homepage = "https://crystalmark.info/en/software/crystaldiskinfo/"
     }
@@ -3251,6 +3325,9 @@ $script:ExtraToolCatalog = @(
         FileName = "CrystalDiskMark9_0_3.zip"; MinBytes = 2MB
         Sha256 = "E0C1E76A8CA5DF524FFB83B4553CC8F27E539FEB3C2A692CC41189783C494B78"
         Exe = "DiskMark64.exe"
+        # Signer read from DiskMark64.exe in the 9.0.3 zip.
+        Signer = 'CN=CrystalMark Inc\.'
+        UpdateCheck = "SourceForge"; SourceForgeProject = "crystaldiskmark"
         License = "MIT (free, incl. commercial use)"
         Homepage = "https://crystalmark.info/en/software/crystaldiskmark/"
     }
@@ -3261,6 +3338,8 @@ $script:ExtraToolCatalog = @(
         GitHubRepo = "LibreHardwareMonitor/LibreHardwareMonitor"
         AssetPattern = '^LibreHardwareMonitor\.zip$'; MinBytes = 3MB
         Exe = "LibreHardwareMonitor.exe"
+        # Release EXE is not Authenticode-signed; the GitHub release digest is the check.
+        RunAsAdmin = $true
         License = "MPL-2.0 (free, incl. commercial use)"
         Homepage = "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor"
         Note = "Run as Administrator for full sensor access. Needs .NET Framework 4.7.2+."
@@ -3274,6 +3353,8 @@ $script:ExtraToolCatalog = @(
         FileName = "p95v3019b20.win64.zip"; MinBytes = 5MB
         Sha256 = "D9475F2FF3F4A6A701ABC49A86A66126CB48ABD10BDA6FA87039D98FA8756BCA"
         Exe = "prime95.exe"
+        UpdateCheck = "Mersenne"
+        ConfirmRun = $true
         License = "GIMPS EULA - free to use on computers you own or are authorized to run it on"
         Homepage = "https://www.mersenne.org/download/"
         Note = "On first launch choose 'Just Stress Testing'. Generates heavy CPU heat - watch temps."
@@ -3284,6 +3365,9 @@ $script:ExtraToolCatalog = @(
         Source = "Direct"; Package = "zip"
         Url = "https://www.nirsoft.net/utils/bluescreenview-x64.zip"
         FileName = "bluescreenview-x64.zip"; MinBytes = 50KB
+        # NirSoft keeps one unversioned file name, so a pinned hash would break on
+        # every release. Its official hash page lists the current SHA-256 instead.
+        HashPage = "https://www.nirsoft.net/hash_check/?software=bluescreenview"
         Exe = "BlueScreenView.exe"
         License = "NirSoft freeware (free to use and redistribute unmodified, at no charge)"
         Homepage = "https://www.nirsoft.net/utils/blue_screen_view.html"
@@ -3314,6 +3398,13 @@ function Get-ExtraToolEntry {
     return $script:ExtraToolCatalog | Where-Object { $_.Key -ieq $Key } | Select-Object -First 1
 }
 
+# Safe field read for both [ordered] catalog entries and plain hashtables.
+function Get-ExtraToolField {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$Name)
+    if ($Entry.Contains($Name)) { return $Entry[$Name] }
+    return $null
+}
+
 # Find the tool's main EXE under its folder; $null when not installed.
 function Get-ExtraToolExePath {
     param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
@@ -3329,6 +3420,94 @@ function Get-ExtraToolExePath {
     }
     if ($hit) { return $hit.FullName }
     return $null
+}
+
+# Is this PowerShell process elevated? $script:IsAdmin is only filled in by the
+# full start-up path, not by download-only mode (-DownloadTool), so check here.
+function Test-ExtraToolElevated {
+    try {
+        $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+        return [bool]$p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+# Read Tools\<Key>\SOURCE.txt into a hashtable ("Version", "EXE SHA-256", ...).
+function Read-ExtraToolSourceInfo {
+    param([Parameter(Mandatory)][string]$Dir)
+    $info = @{}
+    $file = Join-Path $Dir "SOURCE.txt"
+    if (-not (Test-Path -LiteralPath $file)) { return $info }
+    foreach ($line in @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*([A-Za-z0-9\- ]+?)\s*:\s?(.*)$') { $info[$matches[1].Trim()] = $matches[2].Trim() }
+    }
+    return $info
+}
+
+# Authenticode check of one EXE against the entry's expected publisher.
+# Ok = $false means the EXE must not be trusted (install fails / launch refused).
+# Unsigned, wrong publisher and HashMismatch always fail. A signature Windows
+# can't fully check (e.g. NotTrusted / UnknownError when an offline PC can't
+# build the certificate chain) fails only at download (-AtDownload); after
+# download the EXE hash recorded in SOURCE.txt is the stronger check.
+function Test-ExtraToolSignature {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$Path, [switch]$AtDownload)
+    $expect = Get-ExtraToolField -Entry $Entry -Name 'Signer'
+    try {
+        $sig = Get-AuthenticodeSignature -FilePath $Path -ErrorAction Stop
+    } catch {
+        # Fail closed only where the publisher is known to sign its EXEs.
+        return [pscustomobject]@{ Ok = (-not ($expect -and $AtDownload)); Status = "CheckFailed"; State = "could not be checked - $($_.Exception.Message)" }
+    }
+    $status = "$($sig.Status)"
+    switch ($status) {
+        "Valid" {
+            $subject = $sig.SignerCertificate.Subject
+            if ($expect -and ($subject -notmatch $expect)) {
+                return [pscustomobject]@{ Ok = $false; Status = "WrongSigner"; State = "valid signature from an unexpected publisher: $subject" }
+            }
+            return [pscustomobject]@{ Ok = $true; Status = "Valid"; State = "valid: $subject" }
+        }
+        "NotSigned" {
+            if ($expect) {
+                return [pscustomobject]@{ Ok = $false; Status = "NotSigned"; State = "not signed, but this publisher signs its EXEs" }
+            }
+            return [pscustomobject]@{ Ok = $true; Status = "NotSigned"; State = "not signed (publisher does not sign this EXE)" }
+        }
+        "HashMismatch" {
+            return [pscustomobject]@{ Ok = $false; Status = "HashMismatch"; State = "signature HashMismatch - EXE has been altered" }
+        }
+        default {
+            # UnknownError, NotTrusted, ... : acceptable only for publishers that don't sign.
+            return [pscustomobject]@{ Ok = (-not ($expect -and $AtDownload)); Status = $status; State = "status $status ($($sig.StatusMessage))" }
+        }
+    }
+}
+
+# Find the SHA-256 listed for FileName in a publisher hash page's text.
+# Occurrences such as "BlueScreenView.exe (stored in <FileName>)" are skipped,
+# and the search stops at the next file name so another file's hash is never used.
+function Find-ExtraToolPublishedHash {
+    param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$FileName)
+    $pattern = [regex]::Escape($FileName)
+    foreach ($m in [regex]::Matches($Text, $pattern, 'IgnoreCase')) {
+        $before = $Text.Substring([math]::Max(0, $m.Index - 20), [math]::Min(20, $m.Index))
+        if ($before -match '(?i)stored\s+in\s*$') { continue }
+        $rest = $Text.Substring($m.Index + $m.Length)
+        $next = [regex]::Match($rest, '(?i)[\w\-]+\.(zip|exe|msi|7z)\b')
+        if ($next.Success) { $rest = $rest.Substring(0, $next.Index) }
+        $h = [regex]::Match($rest, '(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])')
+        if ($h.Success) { return $h.Value.ToUpperInvariant() }
+    }
+    return $null
+}
+
+function Get-ExtraToolPublishedHash {
+    param([Parameter(Mandatory)][string]$PageUrl, [Parameter(Mandatory)][string]$FileName)
+    $html = Get-WebText -Url $PageUrl -Accept "text/html"
+    if (-not $html) { return $null }
+    $text = [regex]::Replace($html, '<[^>]+>', ' ')
+    $text = [System.Net.WebUtility]::HtmlDecode($text)
+    return Find-ExtraToolPublishedHash -Text $text -FileName $FileName
 }
 
 # Work out the download URL, file name, version and (if published) SHA-256.
@@ -3358,17 +3537,105 @@ function Resolve-ExtraToolSource {
         }
     }
 
-    $pinned = $null
-    if ($Entry.Contains('Sha256') -and $Entry.Sha256) { $pinned = $Entry.Sha256.ToUpperInvariant() }
     $ver = ""
     if ($Entry.Contains('Version')) { $ver = $Entry.Version }
+    $pinned = $null; $hashSource = "pinned in catalog"
+    if ($Entry.Contains('Sha256') -and $Entry.Sha256) { $pinned = $Entry.Sha256.ToUpperInvariant() }
+    elseif ($Entry.Contains('HashPage') -and $Entry.HashPage) {
+        $pinned = Get-ExtraToolPublishedHash -PageUrl $Entry.HashPage -FileName $Entry.FileName
+        $hashSource = "publisher hash page"
+        if (-not $pinned) {
+            Write-Host "  WARNING : Could not read the publisher's hash for $($Entry.FileName) from $($Entry.HashPage)" -ForegroundColor Yellow
+        }
+    }
     return [pscustomobject]@{
         Ok = $true; Url = $Entry.Url; FileName = $Entry.FileName
-        Version = $ver; Sha256 = $pinned; HashSource = "pinned in catalog"
+        Version = $ver; Sha256 = $pinned; HashSource = $hashSource
     }
 }
 
-# Download, verify and unpack one catalog entry. Returns $true on success.
+# Newer-version check for entries with a pinned version (UpdateCheck field).
+# Never downloads: a newer release needs a new URL + SHA-256 in the catalog.
+function Get-ExtraToolUpdateInfo {
+    param([Parameter(Mandatory)]$Entry)
+    $kind = Get-ExtraToolField -Entry $Entry -Name 'UpdateCheck'
+    $result = [pscustomobject]@{ Checked = $false; Newer = $false; Current = ""; Latest = ""; Message = "" }
+    if (-not $kind) {
+        if ($Entry.Source -eq "GitHub") { $result.Message = "always downloads the newest GitHub release" }
+        elseif ($Entry.Package -eq "browser") { $result.Message = "download page always offers the newest version" }
+        else { $result.Message = "download link always serves the newest version" }
+        return $result
+    }
+
+    switch ($kind) {
+        "SourceForge" {
+            $result.Current = $Entry.Version
+            $json = Get-WebText -Url "https://sourceforge.net/projects/$($Entry.SourceForgeProject)/best_release.json" -Accept "application/json"
+            $file = $null
+            if ($json) { try { $file = ($json | ConvertFrom-Json -ErrorAction Stop).release.filename } catch {} }
+            $m = $null
+            if ($file) { $m = [regex]::Match([string]$file, '^/([^/]+)/') }
+            if (-not $m -or -not $m.Success) {
+                $result.Message = "could not read the SourceForge release feed"
+                return $result
+            }
+            $result.Latest = $m.Groups[1].Value
+            $result.Checked = $true
+            try { $result.Newer = ([version]$result.Latest -gt [version]$result.Current) }
+            catch { $result.Newer = ($result.Latest -ne $result.Current) }
+        }
+        "Mersenne" {
+            $cur = [regex]::Match($Entry.FileName, '^p95v(\d\d)(\d+)b(\d+)')
+            $html = Get-WebText -Url "https://www.mersenne.org/download/" -Accept "text/html"
+            $new = $null
+            if ($html) { $new = [regex]::Match($html, 'p95v(\d\d)(\d+)b(\d+)\.win64\.zip') }
+            if (-not $cur.Success -or -not $new -or -not $new.Success) {
+                $result.Message = "could not read the mersenne.org download page"
+                return $result
+            }
+            $result.Current = "$($cur.Groups[1].Value).$($cur.Groups[2].Value) build $($cur.Groups[3].Value)"
+            $result.Latest  = "$($new.Groups[1].Value).$($new.Groups[2].Value) build $($new.Groups[3].Value)"
+            $result.Checked = $true
+            $c = @([int]$cur.Groups[1].Value, [int]$cur.Groups[2].Value, [int]$cur.Groups[3].Value)
+            $n = @([int]$new.Groups[1].Value, [int]$new.Groups[2].Value, [int]$new.Groups[3].Value)
+            for ($i = 0; $i -lt 3; $i++) {
+                if ($n[$i] -gt $c[$i]) { $result.Newer = $true; break }
+                if ($n[$i] -lt $c[$i]) { break }
+            }
+        }
+        default { $result.Message = "unknown update check '$kind'" }
+    }
+    if ($result.Checked) {
+        if ($result.Newer) {
+            $result.Message = "NEWER VERSION $($result.Latest) is out (catalog pins $($result.Current))"
+        } else {
+            $result.Message = "up to date ($($result.Current))"
+        }
+    }
+    return $result
+}
+
+function Show-ExtraToolUpdates {
+    Write-Host ""
+    Write-Host "Checking official sources for newer versions..." -ForegroundColor Cyan
+    $newer = 0
+    foreach ($t in $script:ExtraToolCatalog) {
+        $u = Get-ExtraToolUpdateInfo -Entry $t
+        $color = if ($u.Newer) { "Yellow" } elseif ($u.Checked) { "Green" } else { "Gray" }
+        Write-Host ("  {0,-26} {1}" -f $t.Name, $u.Message) -ForegroundColor $color
+        if ($u.Newer) { $newer++ }
+    }
+    if ($newer) {
+        Write-Host ""
+        Write-Host "Pinned tools download the exact version whose SHA-256 is in the catalog." -ForegroundColor Yellow
+        Write-Host "To move to the newer release, update that entry's Url, FileName, Version and" -ForegroundColor Yellow
+        Write-Host "Sha256 in `$script:ExtraToolCatalog, or get a newer SystemTester release." -ForegroundColor Yellow
+    }
+    return $newer
+}
+
+# Download, verify and unpack one catalog entry.
+# Returns "Installed", "PageOpened" (browser-only entry) or "Failed".
 function Install-ExtraTool {
     param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
 
@@ -3385,16 +3652,24 @@ function Install-ExtraTool {
         $dest = Join-Path $ToolsRoot $Entry.Key
         if (-not (Test-Path $dest)) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
         Write-Host "  This tool can't be downloaded automatically - opening its official page." -ForegroundColor Yellow
-        Write-Host "  Save/extract it to: $dest" -ForegroundColor White
+        Write-Host "  Extract $($Entry.Exe) (and the rest of the ZIP) to: $dest" -ForegroundColor White
+        Write-Host "  It shows as [OK] and can be run with R<number> once it is there." -ForegroundColor Gray
         try { Start-Process $Entry.Homepage } catch { Write-Host "  Open manually: $($Entry.Homepage)" -ForegroundColor Yellow }
-        return $true
+        return "PageOpened"
+    }
+
+    if (Get-ExtraToolField -Entry $Entry -Name 'UpdateCheck') {
+        $upd = Get-ExtraToolUpdateInfo -Entry $Entry
+        if ($upd.Newer) {
+            Write-Host "  UPDATE  : $($upd.Message). Downloading the pinned, hash-checked version." -ForegroundColor Yellow
+        }
     }
 
     $src = Resolve-ExtraToolSource -Entry $Entry
     if (-not $src.Ok) {
         Write-Host "  ERROR: $($src.Error)" -ForegroundColor Red
         Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
-        return $false
+        return "Failed"
     }
     if ($src.Version) { Write-Host "  Version : $($src.Version)" -ForegroundColor Gray }
     Write-Host "  URL     : $($src.Url)" -ForegroundColor Gray
@@ -3406,7 +3681,7 @@ function Install-ExtraTool {
         Write-Host "  ERROR: All download methods failed. Last error: $($dl.Error)" -ForegroundColor Red
         Write-Host "  If you are on a VPN with TLS inspection, disconnect it and retry." -ForegroundColor Yellow
         Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
-        return $false
+        return "Failed"
     }
 
     # --- SHA-256 -------------------------------------------------------------
@@ -3417,13 +3692,16 @@ function Install-ExtraTool {
             Write-Host "  ERROR: SHA-256 mismatch - file deleted" -ForegroundColor Red
             Write-Host "    expected: $($src.Sha256) ($($src.HashSource))" -ForegroundColor Red
             Write-Host "    actual  : $actualSha" -ForegroundColor Red
+            if ($src.HashSource -eq "publisher hash page") {
+                Write-Host "    The publisher's hash page can lag for a few minutes after a new release - retry later." -ForegroundColor Yellow
+            }
             Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
-            return $false
+            return "Failed"
         }
         $hashState = "verified ($($src.HashSource))"
         Write-Host "  SHA-256 : OK - matches $($src.HashSource)" -ForegroundColor Green
     } else {
-        Write-Host "  SHA-256 : $actualSha (vendor publishes no hash - recorded only)" -ForegroundColor DarkGray
+        Write-Host "  SHA-256 : $actualSha (no published hash available - recorded only)" -ForegroundColor DarkGray
     }
 
     # --- Unpack into a staging folder, then swap into place ------------------
@@ -3441,7 +3719,7 @@ function Install-ExtraTool {
         Write-Host "  ERROR: Could not unpack: $($_.Exception.Message)" -ForegroundColor Red
         Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
-        return $false
+        return "Failed"
     }
     Remove-Item $dlFile -Force -ErrorAction SilentlyContinue
 
@@ -3452,43 +3730,23 @@ function Install-ExtraTool {
         Write-Host "  ERROR: $($Entry.Exe) not found in the package - layout may have changed" -ForegroundColor Red
         Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
         Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
-        return $false
+        return "Failed"
     }
 
     # --- Authenticode on the main EXE ----------------------------------------
-    $sigState = "not checked"
-    try {
-        $sig = Get-AuthenticodeSignature -FilePath $exe -ErrorAction Stop
-        switch ($sig.Status) {
-            "Valid" {
-                $subject = $sig.SignerCertificate.Subject
-                if ($Entry.Contains('Signer') -and $Entry.Signer -and ($subject -notmatch $Entry.Signer)) {
-                    $sigState = "valid but unexpected signer: $subject"
-                    Write-Host "  Signature: WARNING - valid, but signer is not the expected publisher" -ForegroundColor Yellow
-                    Write-Host "             $subject" -ForegroundColor Yellow
-                } else {
-                    $sigState = "valid: $subject"
-                    Write-Host "  Signature: OK - $subject" -ForegroundColor Green
-                }
-            }
-            "NotSigned" {
-                $sigState = "not signed"
-                Write-Host "  Signature: none (publisher does not sign this EXE)" -ForegroundColor DarkYellow
-            }
-            "HashMismatch" {
-                Write-Host "  ERROR: Signature HashMismatch - EXE has been altered. Removed." -ForegroundColor Red
-                Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
-                return $false
-            }
-            default {
-                $sigState = "status $($sig.Status)"
-                Write-Host "  Signature: WARNING - status $($sig.Status) ($($sig.StatusMessage))" -ForegroundColor Yellow
-            }
-        }
-    } catch {
-        $sigState = "check failed: $($_.Exception.Message)"
-        Write-Host "  Signature: could not be checked - $($_.Exception.Message)" -ForegroundColor DarkYellow
+    $sig = Test-ExtraToolSignature -Entry $Entry -Path $exe -AtDownload
+    if (-not $sig.Ok) {
+        Write-Host "  ERROR: Signature check failed - $($sig.State). Removed." -ForegroundColor Red
+        Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
+        return "Failed"
     }
+    $sigColor = switch ($sig.Status) { "Valid" { "Green" } "NotSigned" { "DarkYellow" } default { "Yellow" } }
+    Write-Host "  Signature: $($sig.State)" -ForegroundColor $sigColor
+    $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant()
+    $newFull = (Resolve-Path -LiteralPath $newDir).ProviderPath
+    $exeRel = if ($exe.StartsWith($newFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $exe.Substring($newFull.Length).TrimStart('\', '/')
+    } else { Split-Path -Leaf $exe }
 
     # --- Swap into place -----------------------------------------------------
     try {
@@ -3497,25 +3755,144 @@ function Install-ExtraTool {
     } catch {
         Write-Host "  ERROR: Could not replace $finalDir - is the tool still running? $($_.Exception.Message)" -ForegroundColor Red
         Remove-Item $newDir -Recurse -Force -ErrorAction SilentlyContinue
-        return $false
+        return "Failed"
     }
 
     $info = @(
-        "Tool      : $($Entry.Name)"
-        "Version   : $($src.Version)"
-        "Source    : $($src.Url)"
-        "Homepage  : $($Entry.Homepage)"
-        "License   : $($Entry.License)"
-        "Downloaded: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') via $($dl.Method)"
-        "SHA-256   : $actualSha ($hashState)"
-        "Signature : $sigState"
+        "Tool       : $($Entry.Name)"
+        "Version    : $($src.Version)"
+        "Source     : $($src.Url)"
+        "Homepage   : $($Entry.Homepage)"
+        "License    : $($Entry.License)"
+        "Downloaded : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') via $($dl.Method)"
+        "SHA-256    : $actualSha ($hashState)"
+        "EXE        : $exeRel"
+        "EXE SHA-256: $exeSha"
+        "Signature  : $($sig.State)"
     )
     try { $info | Set-Content -Path (Join-Path $finalDir "SOURCE.txt") -Encoding ASCII } catch {}
 
-    $finalExe = Get-ExtraToolExePath -Entry $Entry -ToolsRoot $ToolsRoot
     Write-Host "  SUCCESS: installed to $finalDir" -ForegroundColor Green
-    if ($finalExe) { Write-Host "  Run    : $finalExe" -ForegroundColor White }
-    return $true
+    Write-Host "  Run it from the Extra Test Tools menu with R<number>." -ForegroundColor White
+    return "Installed"
+}
+
+# Re-check an installed tool: main EXE against the SHA-256 recorded in
+# SOURCE.txt at download time, then its Authenticode signature.
+# State: NotInstalled | OK | Problem.
+function Test-ExtraToolInstall {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
+    $exe = Get-ExtraToolExePath -Entry $Entry -ToolsRoot $ToolsRoot
+    $r = [pscustomobject]@{
+        Key = $Entry.Key; Name = $Entry.Name; State = "NotInstalled"; Ok = $true
+        Exe = $exe; Version = ""; HashState = ""; Signature = ""; Details = ""
+    }
+    if (-not $exe) { $r.Details = "not downloaded"; return $r }
+
+    $info = Read-ExtraToolSourceInfo -Dir (Join-Path $ToolsRoot $Entry.Key)
+    if ($info['Version']) { $r.Version = $info['Version'] }
+
+    $now = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToUpperInvariant()
+    $recorded = $info['EXE SHA-256']
+    if ($recorded) {
+        if ($recorded.ToUpperInvariant() -eq $now) { $r.HashState = "matches SOURCE.txt" }
+        else { $r.HashState = "CHANGED since download (recorded $recorded, now $now)"; $r.Ok = $false }
+    } elseif ($Entry.Package -eq "browser") {
+        $r.HashState = "placed manually - no download hash recorded"
+    } else {
+        $r.HashState = "no EXE hash recorded (downloaded before v3.3) - re-download to enable this check"
+    }
+
+    $sig = Test-ExtraToolSignature -Entry $Entry -Path $exe
+    $r.Signature = $sig.State
+    if (-not $sig.Ok) { $r.Ok = $false }
+
+    $r.State = if ($r.Ok) { "OK" } else { "Problem" }
+    $r.Details = "EXE hash: $($r.HashState); signature: $($r.Signature)"
+    return $r
+}
+
+# Option 4 companion: re-verify every downloaded extra tool. Returns problem count.
+function Test-ExtraToolVerification {
+    param([string]$ToolsRoot = (Join-Path $ScriptRoot "Tools"))
+    Write-Host "========================================" -ForegroundColor Cyan
+    Write-Host "  EXTRA TEST TOOLS VERIFICATION" -ForegroundColor Cyan
+    Write-Host "========================================" -ForegroundColor Cyan
+    $checked = 0; $problems = 0
+    foreach ($t in $script:ExtraToolCatalog) {
+        $r = Test-ExtraToolInstall -Entry $t -ToolsRoot $ToolsRoot
+        if ($r.State -eq "NotInstalled") { continue }
+        $checked++
+        if ($r.Ok) {
+            Write-Host "[OK]      $($t.Name)" -ForegroundColor Green
+        } else {
+            $problems++
+            Write-Host "[PROBLEM] $($t.Name)" -ForegroundColor Red
+        }
+        Write-Host "          EXE hash : $($r.HashState)" -ForegroundColor DarkGray
+        Write-Host "          Signature: $($r.Signature)" -ForegroundColor DarkGray
+    }
+    if ($checked -eq 0) {
+        Write-Host "No extra test tools downloaded (launcher Option 7 / menu 22)." -ForegroundColor Gray
+    } elseif ($problems) {
+        Write-Host "STATUS: $problems extra tool(s) failed verification - re-download them from Extra Test Tools" -ForegroundColor Yellow
+    } else {
+        Write-Host "STATUS: $checked extra tool(s) verified" -ForegroundColor Green
+    }
+    Write-Host ""
+    return $problems
+}
+
+# Launch a downloaded tool's main EXE (GUI, not waited on). Returns $true when started.
+function Start-ExtraTool {
+    param([Parameter(Mandatory)]$Entry, [Parameter(Mandatory)][string]$ToolsRoot)
+
+    Write-Host ""
+    Write-Host "=== Run $($Entry.Name) ===" -ForegroundColor Cyan
+    $check = Test-ExtraToolInstall -Entry $Entry -ToolsRoot $ToolsRoot
+    if ($check.State -eq "NotInstalled") {
+        $dir = Join-Path $ToolsRoot $Entry.Key
+        if ($Entry.Package -eq "browser") {
+            Write-Host "  Not found. This tool comes from its official page in your browser:" -ForegroundColor Yellow
+            Write-Host "  choose its number (without R) to open that page, then extract $($Entry.Exe) into" -ForegroundColor Yellow
+            Write-Host "  $dir" -ForegroundColor White
+        } else {
+            Write-Host "  Not downloaded yet. Choose its number (without R) to download it first." -ForegroundColor Yellow
+        }
+        return $false
+    }
+    if (-not $check.Ok) {
+        Write-Host "  NOT STARTED - integrity check failed:" -ForegroundColor Red
+        Write-Host "    EXE hash : $($check.HashState)" -ForegroundColor Red
+        Write-Host "    Signature: $($check.Signature)" -ForegroundColor Red
+        Write-Host "  Re-download it (choose its number) before running it." -ForegroundColor Yellow
+        return $false
+    }
+
+    if ($Entry.Contains('Note') -and $Entry.Note) {
+        Write-Host "  NOTE: $($Entry.Note)" -ForegroundColor Yellow
+    }
+    if (Get-ExtraToolField -Entry $Entry -Name 'ConfirmRun') {
+        $ans = Read-Host "  Start $($Entry.Name) now? (Y/N)"
+        if ($ans -notmatch '^(?i)y') { Write-Host "  Not started." -ForegroundColor Gray; return $false }
+    }
+
+    # ShellExecute ("Open"/"RunAs") so an EXE whose manifest requires admin
+    # gets its UAC prompt instead of failing with "requires elevation".
+    $verb = "Open"
+    if ((Get-ExtraToolField -Entry $Entry -Name 'RunAsAdmin') -and -not (Test-ExtraToolElevated)) {
+        Write-Host "  Asking Windows for administrator rights (UAC prompt)..." -ForegroundColor Yellow
+        $verb = "RunAs"
+    }
+    try {
+        Start-Process -FilePath $check.Exe -WorkingDirectory (Split-Path -Parent $check.Exe) -Verb $verb -ErrorAction Stop
+        Write-Host "  Started: $($check.Exe)" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Host "  ERROR: Could not start $($check.Exe) - $($_.Exception.Message)" -ForegroundColor Red
+        if ($verb -eq "RunAs") { Write-Host "  (Was the UAC prompt declined?)" -ForegroundColor Yellow }
+        return $false
+    }
 }
 
 # Print the catalog with install state.
@@ -3534,9 +3911,13 @@ function Show-ExtraToolList {
 # Install a list of entries, print a summary. Returns the number of failures.
 function Install-ExtraToolSet {
     param([Parameter(Mandatory)][object[]]$Entries, [Parameter(Mandatory)][string]$ToolsRoot)
-    $ok = @(); $bad = @()
+    $ok = @(); $pages = @(); $bad = @()
     foreach ($e in $Entries) {
-        if (Install-ExtraTool -Entry $e -ToolsRoot $ToolsRoot) { $ok += $e.Name } else { $bad += $e.Name }
+        switch (Install-ExtraTool -Entry $e -ToolsRoot $ToolsRoot) {
+            "Installed"  { $ok += $e.Name }
+            "PageOpened" { $pages += $e.Name }
+            default      { $bad += $e.Name }
+        }
     }
     $stage = Join-Path $ToolsRoot "_downloads"
     if ((Test-Path $stage) -and -not (Get-ChildItem $stage -Force -ErrorAction SilentlyContinue)) {
@@ -3544,12 +3925,29 @@ function Install-ExtraToolSet {
     }
     Write-Host ""
     Write-Host "----------------------------------------" -ForegroundColor Cyan
-    Write-Host "Installed: $($ok.Count)   Failed: $($bad.Count)" -ForegroundColor $(if ($bad.Count) { "Yellow" } else { "Green" })
+    Write-Host "Installed: $($ok.Count)   Download page opened: $($pages.Count)   Failed: $($bad.Count)" -ForegroundColor $(if ($bad.Count) { "Yellow" } else { "Green" })
+    if ($pages.Count) { Write-Host "Page only: $($pages -join ', ') - not installed until you extract the ZIP into its folder" -ForegroundColor Gray }
     if ($bad.Count) { Write-Host "Failed   : $($bad -join ', ')" -ForegroundColor Yellow }
     return $bad.Count
 }
 
-# Interactive picker. Number = one tool, A = all, comma list (e.g. 1,3,5), Q = back.
+# Turn "3", "1,3", "1 3" into catalog entries. Invalid parts are reported.
+function ConvertTo-ExtraToolSelection {
+    param([string]$Text)
+    $picked = New-Object System.Collections.Generic.List[object]
+    foreach ($part in ($Text -split '[,\s]+' | Where-Object { $_ })) {
+        $n = 0
+        if ([int]::TryParse($part, [ref]$n) -and $n -ge 1 -and $n -le $script:ExtraToolCatalog.Count) {
+            $picked.Add($script:ExtraToolCatalog[$n - 1])
+        } else {
+            Write-Host "Ignoring invalid choice: $part" -ForegroundColor Red
+        }
+    }
+    return , $picked
+}
+
+# Interactive menu. Number = download, R<number> = run, A = all, U = update
+# check, O = open folder, Q = back.
 function Show-ExtraToolMenu {
     param([Parameter(Mandatory)][string]$ToolsRoot)
     if (-not (Test-Path $ToolsRoot)) { New-Item -ItemType Directory -Path $ToolsRoot -Force | Out-Null }
@@ -3557,17 +3955,24 @@ function Show-ExtraToolMenu {
     while ($true) {
         Clear-Host
         Write-Host "========================================================" -ForegroundColor Cyan
-        Write-Host "   EXTRA TEST TOOLS - DOWNLOAD MANAGER (v$script:VERSION)" -ForegroundColor Cyan
+        Write-Host "   EXTRA TEST TOOLS - DOWNLOAD / RUN (v$script:VERSION)" -ForegroundColor Cyan
         Write-Host "========================================================" -ForegroundColor Cyan
         Write-Host "Tools folder: $ToolsRoot" -ForegroundColor Gray
         Write-Host "Portable builds from official sources; nothing is installed." -ForegroundColor DarkGray
         Write-Host ""
         Show-ExtraToolList -ToolsRoot $ToolsRoot
         Write-Host ""
-        Write-Host " A. Download/update ALL automatic tools (skips browser-only entries)"
-        Write-Host " Q. Back"
+        Write-Host "[OK] downloaded and ready to run   [  ] not downloaded   [WEB] download page only" -ForegroundColor DarkGray
         Write-Host ""
-        $sel = Read-Host "Choose tool number(s) (e.g. 1 or 1,3), A or Q"
+        Write-Host " 1-$($script:ExtraToolCatalog.Count)  Download/update tool(s), e.g. 1 or 1,3"
+        Write-Host " R#   Run a downloaded tool, e.g. R3" -ForegroundColor Green
+        Write-Host " A    Download/update ALL automatic tools (skips browser-only entries)"
+        Write-Host " U    Check official sources for newer versions"
+        Write-Host " V    Verify downloaded tools (hash + signature)"
+        Write-Host " O    Open the Tools folder"
+        Write-Host " Q    Back"
+        Write-Host ""
+        $sel = Read-Host "Choose"
         if (-not $sel) {
             $empty++
             if ($empty -ge 5) { return }
@@ -3577,32 +3982,41 @@ function Show-ExtraToolMenu {
         $sel = $sel.Trim()
         if ($sel -ieq "Q") { return }
 
-        # Generic list, not "+=": catalog entries are dictionaries, and a list
-        # keeps each one as a single element.
-        $picked = New-Object System.Collections.Generic.List[object]
-        if ($sel -ieq "A") {
-            foreach ($t in $script:ExtraToolCatalog) { if ($t.Package -ne "browser") { $picked.Add($t) } }
-        } else {
-            foreach ($part in ($sel -split '[,\s]+' | Where-Object { $_ })) {
-                $n = 0
-                if ([int]::TryParse($part, [ref]$n) -and $n -ge 1 -and $n -le $script:ExtraToolCatalog.Count) {
-                    $picked.Add($script:ExtraToolCatalog[$n - 1])
-                } else {
-                    Write-Host "Ignoring invalid choice: $part" -ForegroundColor Red
-                }
+        if ($sel -match '^(?i)r\s*(\d+)$') {
+            $n = [int]$matches[1]
+            if ($n -ge 1 -and $n -le $script:ExtraToolCatalog.Count) {
+                [void](Start-ExtraTool -Entry $script:ExtraToolCatalog[$n - 1] -ToolsRoot $ToolsRoot)
+            } else {
+                Write-Host "No tool number $n" -ForegroundColor Red
             }
-        }
-        if ($picked.Count) {
-            [void](Install-ExtraToolSet -Entries $picked.ToArray() -ToolsRoot $ToolsRoot)
+        } elseif ($sel -ieq "O") {
+            try { Invoke-Item -LiteralPath $ToolsRoot -ErrorAction Stop }
+            catch { Write-Host "Could not open $ToolsRoot - $($_.Exception.Message)" -ForegroundColor Red }
+            continue
+        } elseif ($sel -ieq "U") {
+            [void](Show-ExtraToolUpdates)
+        } elseif ($sel -ieq "V") {
+            Write-Host ""
+            [void](Test-ExtraToolVerification -ToolsRoot $ToolsRoot)
+        } elseif ($sel -ieq "A") {
+            $all = @($script:ExtraToolCatalog | Where-Object { $_.Package -ne "browser" })
+            [void](Install-ExtraToolSet -Entries $all -ToolsRoot $ToolsRoot)
+        } else {
+            $picked = ConvertTo-ExtraToolSelection -Text $sel
+            if ($picked.Count) {
+                [void](Install-ExtraToolSet -Entries $picked.ToArray() -ToolsRoot $ToolsRoot)
+            }
         }
         $null = Read-Host "`nPress Enter"
     }
 }
 
 # Entry point for -DownloadTool. Returns a process exit code.
-#   -DownloadTool Menu        interactive picker (used by the batch launcher)
+#   -DownloadTool Menu        interactive download/run menu (used by the batch launcher)
 #   -DownloadTool List        print the catalog and install state
-#   -DownloadTool All         download everything
+#   -DownloadTool All         download everything automatic
+#   -DownloadTool Verify      re-check downloaded tools (exit 1 on a problem)
+#   -DownloadTool Updates     check pinned tools for newer versions (exit 1 if newer)
 #   -DownloadTool CPUZ,LibreHardwareMonitor   specific keys
 function Invoke-ExtraToolDownload {
     param([Parameter(Mandatory)][string]$Selection, [Parameter(Mandatory)][string]$ToolsRoot)
@@ -3615,6 +4029,14 @@ function Invoke-ExtraToolDownload {
             Write-Host ""
             Write-Host "Keys: $(($script:ExtraToolCatalog | ForEach-Object { $_.Key }) -join ', ')" -ForegroundColor Gray
             return 0
+        }
+        '^(?i)verify$' {
+            $p = Test-ExtraToolVerification -ToolsRoot $ToolsRoot
+            if ($p) { return 1 } else { return 0 }
+        }
+        '^(?i)updates?$' {
+            $n = Show-ExtraToolUpdates
+            if ($n) { return 1 } else { return 0 }
         }
         '^(?i)all$' {
             $auto  = @($script:ExtraToolCatalog | Where-Object { $_.Package -ne "browser" })
@@ -3635,6 +4057,175 @@ function Invoke-ExtraToolDownload {
     }
     $fails = Install-ExtraToolSet -Entries $entries.ToArray() -ToolsRoot $ToolsRoot
     if ($fails) { return 1 } else { return 0 }
+}
+
+# ---------------------------------------------------------------------------
+# Report integration (menu 16/23, -AutoRun)
+# ---------------------------------------------------------------------------
+
+# Run a tool's documented command-line mode hidden and wait. $false on timeout.
+function Invoke-ExtraToolProcess {
+    param([Parameter(Mandatory)][string]$Exe, [string]$Arguments = "", [int]$TimeoutSec = 120)
+    $startArgs = @{
+        FilePath = $Exe; WorkingDirectory = (Split-Path -Parent $Exe)
+        WindowStyle = "Hidden"; PassThru = $true; ErrorAction = "Stop"
+    }
+    if ($Arguments) { $startArgs.ArgumentList = $Arguments }
+    $p = Start-Process @startArgs
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        try { $p.Kill() } catch {}
+        return $false
+    }
+    return $true
+}
+
+function Add-ExtraToolResult {
+    param([string]$Tool, [string]$Description, [string]$Status, [string]$Output, [datetime]$Start)
+    $ms = [int]((Get-Date) - $Start).TotalMilliseconds
+    $script:TestResults += @{ Tool = $Tool; Description = $Description; Status = $Status; Output = $Output; Duration = $ms }
+}
+
+# Common gate before running a tool for the report.
+# Returns $true when the caller may run it; otherwise records the result.
+function Test-ExtraToolReady {
+    param($Check, [string]$Tool, [string]$Description, [string]$DisplayName, [datetime]$Start)
+    if (-not $Check -or $Check.State -eq "NotInstalled") {
+        Add-ExtraToolResult -Tool $Tool -Description $Description -Status "SKIPPED" -Start $Start `
+            -Output "$DisplayName is not downloaded - get it from Extra Test Tools (launcher Option 7 / menu 22)"
+        return $false
+    }
+    if (-not $Check.Ok) {
+        Add-ExtraToolResult -Tool $Tool -Description $Description -Status "FAILED" -Start $Start `
+            -Output "Not run: integrity check failed - $($Check.Details). Re-download it from Extra Test Tools."
+        return $false
+    }
+    if (-not $script:IsAdmin) {
+        Add-ExtraToolResult -Tool $Tool -Description $Description -Status "SKIPPED" -Start $Start `
+            -Output "Requires administrator privileges"
+        return $false
+    }
+    return $true
+}
+
+# CrystalDiskInfo /CopyExit: writes its Edit > Copy text to DiskInfo.txt and exits
+# (crystalmark.info, CrystalDiskInfo advanced features).
+function Test-ExtraToolDiskInfo {
+    param($Check)
+    $start = Get-Date
+    $tool = "ExtraTools-CrystalDiskInfo"; $desc = "CrystalDiskInfo SMART report"
+    if (-not (Test-ExtraToolReady -Check $Check -Tool $tool -Description $desc -DisplayName "CrystalDiskInfo" -Start $start)) { return }
+
+    $dir = Split-Path -Parent $Check.Exe
+    Get-ChildItem -LiteralPath $dir -Filter "DiskInfo.txt" -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    try {
+        $done = Invoke-ExtraToolProcess -Exe $Check.Exe -Arguments "/CopyExit" -TimeoutSec 120
+    } catch {
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "FAILED" -Start $start -Output "Could not start CrystalDiskInfo: $($_.Exception.Message)"
+        return
+    }
+    if (-not $done) {
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "FAILED" -Start $start -Output "CrystalDiskInfo did not finish within 120 seconds"
+        return
+    }
+    $txt = Get-ChildItem -LiteralPath $dir -Filter "DiskInfo.txt" -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+           Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $txt) {
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "FAILED" -Start $start -Output "CrystalDiskInfo ran but no DiskInfo.txt was written under $dir"
+        return
+    }
+    $raw = (Get-Content -LiteralPath $txt.FullName -ErrorAction SilentlyContinue) -join "`n"
+    $summary = @($raw -split "`n" | Where-Object { $_ -match '^\s*(Model|Health Status|Temperature|Drive Letter)\s*:' } |
+                 ForEach-Object { $_.Trim() })
+    $bad = @($summary | Where-Object { $_ -match '^Health Status\s*:\s*(Bad|Caution)' })
+    if ($bad.Count) {
+        Write-Host "CrystalDiskInfo: $($bad.Count) drive(s) in Caution/Bad health" -ForegroundColor Red
+    } else {
+        Write-Host "CrystalDiskInfo SMART report captured" -ForegroundColor Green
+    }
+    if (-not $summary.Count) { $summary = @("(no Model/Health lines recognised - see the full report below)") }
+    $out = (@("Disks flagged Caution/Bad: $($bad.Count)") + $summary) -join "`n"
+    $out += "`n`n--- CrystalDiskInfo full report ($($txt.FullName)) ---`n" + $raw
+    Add-ExtraToolResult -Tool $tool -Description $desc -Status "SUCCESS" -Start $start -Output $out
+}
+
+# BlueScreenView /stext <file>: saves the crash list from the minidump folder
+# as plain text (nirsoft.net, BlueScreenView command-line options).
+function Test-ExtraToolCrashDumps {
+    param($Check)
+    $start = Get-Date
+    $tool = "ExtraTools-BlueScreenView"; $desc = "BSOD crash dumps (BlueScreenView)"
+    if (-not (Test-ExtraToolReady -Check $Check -Tool $tool -Description $desc -DisplayName "BlueScreenView" -Start $start)) { return }
+
+    $dumpDir = Join-Path $env:SystemRoot "Minidump"
+    $dumps = @(Get-ChildItem -LiteralPath $dumpDir -Filter "*.dmp" -ErrorAction SilentlyContinue)
+    if (-not $dumps.Count) {
+        Write-Host "BlueScreenView: no minidumps in $dumpDir" -ForegroundColor Green
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "SUCCESS" -Start $start `
+            -Output "Crash dumps found: 0`nNo minidump files in $dumpDir (no recorded BSOD crash dumps)"
+        return
+    }
+
+    $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ("SystemTester_BSV_" + [guid]::NewGuid().ToString('N') + ".txt")
+    $argLine = "/LoadFrom 1 /MiniDumpFolder `"$dumpDir`" /stext `"$outFile`""
+    try {
+        $done = Invoke-ExtraToolProcess -Exe $Check.Exe -Arguments $argLine -TimeoutSec 120
+    } catch {
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "FAILED" -Start $start -Output "Could not start BlueScreenView: $($_.Exception.Message)"
+        return
+    }
+    if (-not $done -or -not (Test-Path -LiteralPath $outFile)) {
+        $why = if ($done) { "it wrote no report" } else { "it did not finish within 120 seconds" }
+        Add-ExtraToolResult -Tool $tool -Description $desc -Status "FAILED" -Start $start `
+            -Output "Crash dumps found: $($dumps.Count)`nBlueScreenView could not summarise them: $why"
+        return
+    }
+    $lines = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue)
+    Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+    $drivers = @($lines | Where-Object { $_ -match '^\s*Caused By Driver\s*:\s*(\S.*)$' } |
+                 ForEach-Object { ($_ -split ':', 2)[1].Trim() } | Sort-Object -Unique)
+    Write-Host "BlueScreenView: $($dumps.Count) crash dump(s) analysed" -ForegroundColor Yellow
+    $out = @("Crash dumps found: $($dumps.Count)")
+    if ($drivers.Count) { $out += "Drivers blamed: $($drivers -join ', ')" }
+    $out += ""
+    $out += "--- BlueScreenView crash list ---"
+    $out += @($lines | Select-Object -First 300)
+    Add-ExtraToolResult -Tool $tool -Description $desc -Status "SUCCESS" -Start $start -Output ($out -join "`n")
+}
+
+# Extra test tools in the suite: inventory + integrity, then the tools that
+# have a documented command-line report mode. GUI-only tools are listed with
+# a pointer to the launch menu.
+function Test-ExtraTools {
+    param([string]$ToolsRoot = (Join-Path $ScriptRoot "Tools"))
+    Write-Host "`n=== Extra Test Tools ===" -ForegroundColor Green
+    $start = Get-Date
+    $checks = @{}
+    $lines = @(); $installed = 0; $problems = 0
+    foreach ($t in $script:ExtraToolCatalog) {
+        $r = Test-ExtraToolInstall -Entry $t -ToolsRoot $ToolsRoot
+        $checks[$t.Key] = $r
+        if ($r.State -eq "NotInstalled") {
+            $how = if ($t.Package -eq "browser") { "not downloaded (browser download)" } else { "not downloaded" }
+            $lines += "  [--] $($t.Name): $how"
+            continue
+        }
+        $installed++
+        $ver = if ($r.Version) { " ($($r.Version))" } else { "" }
+        if ($r.Ok) { $lines += "  [OK] $($t.Name)$ver" }
+        else { $problems++; $lines += "  [!!] $($t.Name)$ver - $($r.Details)" }
+    }
+    $head = @("Installed: $installed of $($script:ExtraToolCatalog.Count)", "Integrity problems: $problems")
+    $tail = @("", "GUI tools (CrystalDiskMark, LibreHardwareMonitor, Prime95, CPU-Z, HWiNFO64)",
+              "run from Extra Test Tools: launcher Option 7 / menu 22, then R<number>.")
+    $status = if ($problems) { "FAILED" } else { "SUCCESS" }
+    $color = if ($problems) { "Red" } else { "Green" }
+    Write-Host "Extra tools: $installed installed, $problems integrity problem(s)" -ForegroundColor $color
+    Add-ExtraToolResult -Tool "ExtraTools-Inventory" -Description "Extra test tools (installed + integrity)" `
+        -Status $status -Output (($head + $lines + $tail) -join "`n") -Start $start
+
+    Test-ExtraToolDiskInfo -Check $checks["CrystalDiskInfo"]
+    Test-ExtraToolCrashDumps -Check $checks["BlueScreenView"]
 }
 
 # Menu
@@ -3670,7 +4261,8 @@ function Show-Menu {
     Write-Host "19. Malware/Threat Scan (Autoruns + Sigcheck + VirusTotal) $(if (-not $script:IsAdmin) {'[Admin recommended]'})" -ForegroundColor Magenta
     Write-Host "20. GUI Threat Analysis (Process Explorer / Autoruns)" -ForegroundColor Magenta
     Write-Host "21. Event Log Threat Audit (Defender/Services/PowerShell) $(if (-not $script:IsAdmin) {'[Admin recommended]'})" -ForegroundColor Magenta
-    Write-Host "22. Download Extra Test Tools (CrystalDiskInfo, CPU-Z, ...)" -ForegroundColor DarkCyan
+    Write-Host "22. Extra Test Tools - download / run / update (CrystalDiskInfo, CPU-Z, ...)" -ForegroundColor DarkCyan
+    Write-Host "23. Extra Tools Checks (inventory, CrystalDiskInfo SMART, BlueScreenView crashes)" -ForegroundColor DarkCyan
     Write-Host "Q.  Quit"
     Write-Host ""
     Write-Host "Tests completed: $($script:TestResults.Count)" -ForegroundColor Gray
@@ -3679,7 +4271,7 @@ function Show-Menu {
 function Start-Menu {
     do {
         Show-Menu
-        $choice = Read-Host "`nSelect (1-22, 12a-c, Q)"
+        $choice = Read-Host "`nSelect (1-23, 12a-c, Q)"
         switch ($choice) {
             "1"  { Test-SystemInfo; Read-Host "`nPress Enter" }
             "2"  { Test-CPU; Read-Host "`nPress Enter" }
@@ -3725,6 +4317,7 @@ function Start-Menu {
                 Test-StorageSMART; Test-Trim; Test-NIC
                 Test-GPU; Test-GPUVendorSpecific; Test-GPUMemory  # All GPU tests
                 Test-Power; Test-HardwareEvents; Test-WindowsUpdate
+                Test-ExtraTools
                 Write-Host "`nAll tests complete!" -ForegroundColor Green
                 Read-Host "Press Enter"
             }
@@ -3734,6 +4327,7 @@ function Start-Menu {
             "20" { Start-MalwareGUITools; Read-Host "`nPress Enter" }
             "21" { Test-EventLogThreats; Read-Host "`nPress Enter" }
             "22" { Show-ExtraToolMenu -ToolsRoot (Join-Path $ScriptRoot "Tools") }
+            "23" { Test-ExtraTools; Read-Host "`nPress Enter" }
             "Q"  { return }
             "q"  { return }
             default { Write-Host "Invalid" -ForegroundColor Red; Start-Sleep 1 }
@@ -3789,6 +4383,7 @@ if ($MyInvocation.InvocationName -ne '.') {
                 Test-StorageSMART; Test-Trim; Test-NIC
                 Test-GPU; Test-GPUVendorSpecific; Test-GPUMemory
                 Test-Power; Test-HardwareEvents; Test-WindowsUpdate
+                Test-ExtraTools
             } catch {
                 $script:TestResults += @{
                     Tool="AutoRun"; Description="Suite stopped before remaining checks"

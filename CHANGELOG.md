@@ -9,17 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Optional shared toolkit cases for both editions and bundled schema/status helpers; established standalone interfaces and process exits remain.
-- Recovery Edition 1.2.0 offline crash and boot evidence: bug check code and parameters decoded from the first 96 bytes of MEMORY.DMP and capped minidumps (64-bit `PAGEDU64` and 32-bit `PAGEDUMP` headers only), a fixed System-log selection of unexpected-shutdown, bug check and disk/NTFS error events, a bounded `SrtTrail.txt` tail, and visibility of pending servicing markers. All are read-only, bounded and report `Partial`/`Unavailable` rather than implying a clean result. No symbol resolution, stack analysis or root-cause verdict.
-- Recovery evidence module with bounded file/event/EFS samples, explicit truncation and partial status, fixed-file Windows candidate checks and read-only BitLocker lock/protection/conversion methods.
-- Disposable offline/provider fixtures and shared case report regression checks under Windows PowerShell 5.1 and PowerShell 7.
-- Optional per-check CSV export (`-ExportCsv`) and configurable artifact location (`-ReportDir`) for local or approved network report storage.
-
-### Fixed
-- Direct `-AutoRun` no longer prompts and returns distinct setup, check failure and report-writing outcomes. Native nonzero exits and missing tools are recorded instead of silently reported as successful or omitted.
-- Reports keep non-ASCII output, use unique run IDs and stage writes before publication to avoid overwriting earlier evidence and minimize incomplete bundles.
-
 ### Planned
 - HTML report export with charts and graphs
 - Baseline comparison mode (compare current vs. previous test run)
@@ -29,6 +18,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Intel Arc GPU support
 - Network deployment options / centralized collection and retention policies
 - Multi-language support
+
+---
+
+## [3.3] - 2026-12-15
+
+### 🚀 Added
+- **Extra Test Tools are part of the suite**, not only a download manager:
+  - **Run from the menu:** launcher Option 7 / PS menu 22 now shows which tools are downloaded (`[OK]`) and runs one with `R<number>`. Every launch re-checks the EXE first and refuses a tool that fails. LibreHardwareMonitor asks for administrator rights (UAC), Prime95 asks before starting.
+  - **In Run ALL, `-AutoRun` and new PS menu 23 (Extra Tools Checks):** an inventory with integrity state, CrystalDiskInfo health status per drive via its documented `/CopyExit` mode, and BlueScreenView crash-dump count and blamed drivers via `/stext`. Results land in the clean report (EXTRA TEST TOOLS section, plus recommendations for Caution/Bad drives, crash dumps and failed integrity) and the detailed report. Both need administrator rights and are SKIPPED with a note when not downloaded.
+  - **Option 4 (Verify Tool Integrity)** now also re-checks downloaded extra tools: main EXE against the SHA-256 recorded at download, and its signature. Also available as `-DownloadTool Verify` and `V` in the menu.
+  - **Newer-version check** for the pinned tools: CrystalDiskInfo and CrystalDiskMark against SourceForge's release feed, Prime95 against mersenne.org. Shown before each download, with `U` in the menu and `-DownloadTool Updates`. The pinned, hash-checked version is still what gets downloaded.
+  - **Publisher check:** CrystalDiskInfo and CrystalDiskMark must be signed by `CrystalMark Inc.` (read from the signed 9.9.5 and 9.0.3 EXEs); an unsigned EXE or another publisher now fails the install instead of only warning.
+  - **BlueScreenView SHA-256** is checked against NirSoft's official hash page instead of only being recorded.
+  - `SOURCE.txt` also records the main EXE path and its SHA-256.
+- Optional shared toolkit cases for both editions and bundled schema/status helpers; established standalone interfaces and process exits remain.
+- Recovery Edition 1.2.0 offline crash and boot evidence: bug check code and parameters decoded from the first 96 bytes of MEMORY.DMP and capped minidumps (64-bit `PAGEDU64` and 32-bit `PAGEDUMP` headers only), a fixed System-log selection of unexpected-shutdown, bug check and disk/NTFS error events, a bounded `SrtTrail.txt` tail, and visibility of pending servicing markers. All are read-only, bounded and report `Partial`/`Unavailable` rather than implying a clean result. No symbol resolution, stack analysis or root-cause verdict.
+- Recovery evidence module with bounded file/event/EFS samples, explicit truncation and partial status, fixed-file Windows candidate checks and read-only BitLocker lock/protection/conversion methods.
+- Disposable offline/provider fixtures and shared case report regression checks under Windows PowerShell 5.1 and PowerShell 7.
+- Optional per-check CSV export (`-ExportCsv`) and configurable artifact location (`-ReportDir`) for local or approved network report storage.
+
+### 🔧 Fixed
+- **Browser-only tools (CPU-Z, HWiNFO64)** were counted as "Installed" when only their download page opened. The summary now shows Installed / Download page opened / Failed.
+- Direct `-AutoRun` no longer prompts and returns distinct setup, check failure and report-writing outcomes. Native nonzero exits and missing tools are recorded instead of silently reported as successful or omitted.
+- Reports keep non-ASCII output, use unique run IDs and stage writes before publication to avoid overwriting earlier evidence and minimize incomplete bundles.
+
+### 🧪 CI
+- **Markdown Link Check** (#38): checks every file instead of stopping at the first error, then lists each dead link with its file in the log and the job summary. All links in the repo pass as of this release; the last failure (Dec 10, a WinPE Builder `docs/OPERATIONS.md` link) was already fixed by pinning it to a commit.
+- New `tests/extratools.Tests.ps1` (Windows PowerShell 5.1 and PowerShell 7) covers hash-page parsing, update-version comparison, install/verify state from fixture folders and the report section.
 
 ---
 
