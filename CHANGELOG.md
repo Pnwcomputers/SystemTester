@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 🔧 Changed
+- **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
+- **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
+
 ### Planned
 - HTML report export with charts and graphs
 - Baseline comparison mode (compare current vs. previous test run)
