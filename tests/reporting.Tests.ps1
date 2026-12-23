@@ -103,6 +103,79 @@ try {
     Assert-Test ($json.Checks.Count -eq 4 -and $json.RunId -eq $ledger[0].RunId) 'Structured checks and CSV must share one run identifier.'
     Assert-Test ($json.Checks[3].NativeExitCode -eq 7) 'JSON must preserve native failures.'
     Assert-Test ((Get-Content -LiteralPath $htmlFile.FullName -Raw) -match 'Pacific Northwest Computers') 'HTML must include PNWC branding.'
+    # Compare a real exporter fixture with a second, explicitly constructed
+    # report. The comparator is a separate entry point; neither run launches
+    # diagnostics. Match the exported labels, not array position.
+    $compareScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'Compare-SystemTesterReports.ps1'
+    $engine = (Get-Process -Id $PID).Path
+    $comparisonPath = Join-Path $ReportDir 'comparison [fixture].json'
+    $beforeHash = (Get-FileHash -LiteralPath $jsonFile.FullName -Algorithm SHA256).Hash
+    $comparisonReport = Get-Content -LiteralPath $jsonFile.FullName -Raw | ConvertFrom-Json
+    $comparisonReport.RunId = 'comparison-fixture-current'
+    $comparisonReport.Checks[1].Status = 'SUCCESS'
+    $comparisonReport.Checks[3].NativeExitCode = 8
+    $comparisonReport.Checks = @($comparisonReport.Checks[3], $comparisonReport.Checks[2], $comparisonReport.Checks[1],
+        [pscustomobject]@{ SchemaVersion=1; RunId=$comparisonReport.RunId; Tool='extra-fixture'; Description='New check'; Status='SKIPPED'; NativeExitCode=$null })
+    foreach ($check in $comparisonReport.Checks) { $check.RunId = $comparisonReport.RunId }
+    function Save-ComparisonFixture {
+        $comparisonReport | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $comparisonPath -Encoding UTF8
+    }
+    function Invoke-ComparisonFixture {
+        param([string]$CurrentPath)
+        $ErrorActionPreference = 'Continue'
+        $result = & $engine -NoProfile -NonInteractive -File $compareScript -Baseline $jsonFile.FullName -Current $CurrentPath 2>&1 | Out-String
+        return @{ ExitCode = $LASTEXITCODE; Output = $result }
+    }
+    Save-ComparisonFixture
+    $currentHash = (Get-FileHash -LiteralPath $comparisonPath -Algorithm SHA256).Hash
+    $result = Invoke-ComparisonFixture $comparisonPath
+    Assert-Test ($result.ExitCode -eq 0) 'Report comparison must succeed with valid saved reports.'
+    $comparison = $result.Output | ConvertFrom-Json
+    Assert-Test ($comparison.BaselineChecks -eq 4 -and $comparison.CurrentChecks -eq 4 -and
+        $comparison.Counts.Changed -eq 2 -and $comparison.Counts.Unchanged -eq 1 -and
+        $comparison.Counts.BaselineOnly -eq 1 -and $comparison.Counts.CurrentOnly -eq 1) 'Comparison must match exact label pairs, ignoring row order.'
+    $omitted = @($comparison.Checks | Where-Object Change -eq 'BaselineOnly')[0]
+    Assert-Test ($omitted.BaselineStatus -eq 'SKIPPED' -and $omitted.CurrentStatus -eq 'NOT_RECORDED') 'An omitted check is distinct from a skipped check.'
+    $introduced = @($comparison.Checks | Where-Object Change -eq 'CurrentOnly')[0]
+    Assert-Test ($introduced.BaselineStatus -eq 'NOT_RECORDED' -and $introduced.CurrentStatus -eq 'SKIPPED') 'A newly recorded skip is not inferred in the baseline.'
+    $nativeChanged = @($comparison.Checks | Where-Object CurrentNativeExitCode -eq 8)[0]
+    Assert-Test ($nativeChanged.Change -eq 'Changed' -and $nativeChanged.BaselineNativeExitCode -eq 7 -and
+        $nativeChanged.BaselineStatus -eq 'FAILED' -and $nativeChanged.CurrentStatus -eq 'FAILED') 'Native exit change is visible even when execution status is unchanged.'
+    Assert-Test ($beforeHash -eq (Get-FileHash -LiteralPath $jsonFile.FullName -Algorithm SHA256).Hash -and
+        $currentHash -eq (Get-FileHash -LiteralPath $comparisonPath -Algorithm SHA256).Hash) 'Comparison must not modify either report.'
+    Assert-Test ((Invoke-ComparisonFixture $jsonFile.FullName).ExitCode -eq 1) 'Reject the same run.'
+    $originalChecks = $comparisonReport.Checks
+    $comparisonReport.Checks = @($originalChecks + $originalChecks[0])
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject duplicate check identity rather than guess a pair.'
+    $comparisonReport.Checks = @($originalChecks[0])
+    Save-ComparisonFixture
+    $single = Invoke-ComparisonFixture $comparisonPath
+    Assert-Test ($single.ExitCode -eq 0 -and ($single.Output | ConvertFrom-Json).CurrentChecks -eq 1) 'Accept a single check array.'
+    $comparisonReport.Checks = @()
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject empty reports.'
+    $comparisonReport.Checks = $originalChecks
+    $comparisonReport.Environment = 'WinPE'
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject the different Recovery edition.'
+    $comparisonReport.Environment = 'Full Windows'
+    $comparisonReport.SchemaVersion = 2
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject unsupported schemas.'
+    $comparisonReport.SchemaVersion = 1
+    $comparisonReport.Checks[0].Status = 'UNKNOWN'
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject unsupported status values.'
+    $comparisonReport.Checks[0].Status = 'FAILED'
+    $comparisonReport.Checks[0].RunId = 'mismatched-row'
+    Save-ComparisonFixture
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject rows from a different run.'
+    [IO.File]::WriteAllText($comparisonPath, '{bad')
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject malformed JSON.'
+    Remove-Item -LiteralPath $comparisonPath
+    Assert-Test ((Invoke-ComparisonFixture $comparisonPath).ExitCode -eq 1) 'Reject missing report.'
+
     $ExportStructured = $false
 
     $savedReportDir = $ReportDir
