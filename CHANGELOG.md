@@ -9,13 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional read-only comparison of two saved Full Windows schema-v1 JSON reports: exact check identities, status/native exit changes and explicit one-sided coverage. Rejects ambiguous repeated checks and incompatible reports; no live diagnostics.
+
 ### 🔧 Changed
 - **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
 - **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
 
 ### Planned
 - HTML report export with charts and graphs
-- Baseline comparison mode (compare current vs. previous test run)
+- Baseline comparison expansion beyond saved Full Windows execution statuses
 - Skip flags (`-SkipCPU`, `-SkipNetwork`, etc.) for targeted testing
 - Memory leak detection module
 - Audio device testing
