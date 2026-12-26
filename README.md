@@ -318,6 +318,7 @@ Because security utilities contain strings, patterns, and signature checks targe
 SystemTester/
 ├── SystemTester.bat             # Self-elevating launcher with full menu
 ├── SystemTester.ps1             # Main PowerShell script (full Windows)
+├── Compare-SystemTesterReports.ps1 # Compare two saved Full Windows JSON reports
 ├── SystemTester-Recovery.ps1    # Recovery Edition (WinPE companion)
 ├── SystemTester-Offline.psm1    # Bounded offline evidence helper for Recovery
 ├── Sysinternals/                # Auto-created by Option 5 (Sysinternals Suite)
@@ -460,11 +461,42 @@ Run the safe fixture regression checks (the same ones CI runs) without touching 
 
 ---
 
+## Compare two saved diagnostic reports (Full Windows)
+
+Use this optional, read-only helper with two JSON reports produced by
+`-ExportStructured` from the same technician-selected case and comparable
+test scope. Windows PowerShell 5.1 or PowerShell 7; no extra modules.
+
+```powershell
+$comparison = .\Compare-SystemTesterReports.ps1 -Baseline 'D:\Bench Reports\before.json' -Current 'D:\Bench Reports\after.json' | ConvertFrom-Json
+$comparison.Counts
+$comparison.Checks | Where-Object Change -ne 'Unchanged' | Format-Table -Wrap
+```
+
+The helper matches exact exported **Tool + Description** pairs, never guesses
+machine identity or matches by array position. It compares execution status
+and recorded native exit code, not timing or diagnostic measurements.
+**BaselineOnly** and **CurrentOnly** mean the check was not recorded in one
+report; they are distinct from **SKIPPED**. SUCCESS means the check executed,
+not that the hardware is healthy. Review the original detailed reports and
+confirm comparable conditions and scope before interpreting differences.
+
+Only nonempty schema-v1 Full Windows JSON reports are supported. Ambiguous
+duplicate check identities (for example, repeated interactive tests in one
+report), same-run comparisons, malformed files, and Recovery/WinPE reports
+are rejected with exit 1. Exit 0 means the comparison was read successfully,
+even when results differ or checks failed. The helper reads only the two
+selected files (up to 16 MiB each) and writes comparison JSON to the output
+stream; it neither scans the machine nor modifies reports. Check labels
+may contain identifiers: review output before sharing.
+
+---
+
 ## 🔮 Roadmap
 
 Planned, not yet shipped (also tracked under Unreleased in the [CHANGELOG](CHANGELOG.md)):
 
-- 📊 Baseline comparison mode (compare current vs. previous test run)
+- 📊 Baseline comparison expansion (saved Full Windows schema-v1 execution-status comparison implemented; additional evidence comparison remains planned)
 - 🎛️ Skip flags (`-SkipCPU`, `-SkipNetwork`, etc.) for targeted testing
 - 📈 HTML report with charts and graphs (branded HTML check summaries already ship with `-ExportStructured`)
 - 🧠 Memory leak detection module
