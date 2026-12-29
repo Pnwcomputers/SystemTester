@@ -16,15 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
 - **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
 
-### Planned
-- HTML report export with charts and graphs
-- Baseline comparison expansion beyond saved Full Windows execution statuses
-- Skip flags (`-SkipCPU`, `-SkipNetwork`, etc.) for targeted testing
-- Memory leak detection module
-- Audio device testing
-- Intel Arc GPU support
-- Network deployment options / centralized collection and retention policies
-- Multi-language support
+### 🔧 Project
+- `ROADMAP.md` and `TODO.md` hold the plan and the next steps. The planned items listed here and in the README moved there.
+- The PowerShell lint fails on error-level findings instead of only listing them. Pull requests now get the `build`, `test` and `lint` checks that the branch rules ask for, and editing `Compare-SystemTesterReports.ps1` runs the report tests.
 
 ---
 

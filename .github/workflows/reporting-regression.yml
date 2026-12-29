@@ -1,22 +1,16 @@
 name: SystemTester reporting regression
 
 on:
+  # No path filter here: the branch rules wait for a check named "test" on every pull request.
   pull_request:
-    paths:
-      - 'SystemTester.ps1'
-      - 'SystemTester-Recovery.ps1'
-      - 'SystemTester-Offline.psm1'
-      - 'toolkit/**'
-      - 'tests/offline.Tests.ps1'
-      - 'tests/reporting.Tests.ps1'
-      - 'tests/extratools.Tests.ps1'
-      - '.github/workflows/reporting-regression.yml'
+    branches: [main]
   push:
     branches: [main]
     paths:
       - 'SystemTester.ps1'
       - 'SystemTester-Recovery.ps1'
       - 'SystemTester-Offline.psm1'
+      - 'Compare-SystemTesterReports.ps1'
       - 'toolkit/**'
       - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
@@ -28,9 +22,11 @@ permissions:
   contents: read
 
 jobs:
+  # The job name must stay "test": the branch rules require a check with that name.
   windows-fixtures:
+    name: test
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

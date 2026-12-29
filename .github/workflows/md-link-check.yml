@@ -11,6 +11,8 @@ on:
       - '**.md'
       - '.markdown-link-check.json'
       - '.github/workflows/md-link-check.yml'
+  schedule:
+    - cron: '17 13 * * 1'   # Mondays: pages elsewhere move without a change here
   workflow_dispatch:
 
 jobs:
