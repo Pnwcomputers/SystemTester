@@ -494,16 +494,7 @@ may contain identifiers: review output before sharing.
 
 ## 🔮 Roadmap
 
-Planned, not yet shipped (also tracked under Unreleased in the [CHANGELOG](CHANGELOG.md)):
-
-- 📊 Baseline comparison expansion (saved Full Windows schema-v1 execution-status comparison implemented; additional evidence comparison remains planned)
-- 🎛️ Skip flags (`-SkipCPU`, `-SkipNetwork`, etc.) for targeted testing
-- 📈 HTML report with charts and graphs (branded HTML check summaries already ship with `-ExportStructured`)
-- 🧠 Memory leak detection module
-- 🔊 Audio device testing
-- 🎮 Intel Arc GPU support
-- 🌐 Multi-language support
-- 🚀 Network deployment / centralized collection and retention: report output to an approved UNC folder (`-ReportDir`) is implemented here; centralized aggregation is a follow-up
+What is proven, what isn't and where the project is going is in [ROADMAP.md](ROADMAP.md). The next steps, in order, are in [TODO.md](TODO.md).
 
 ## 🤝 Contributing
 

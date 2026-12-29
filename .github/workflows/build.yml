@@ -1,0 +1,34 @@
+name: Build
+# There is nothing to compile, so "build" means that every PowerShell file parses in both
+# versions the tools support, and that ROADMAP.md and TODO.md keep their layout.
+# The job name must stay "build": the branch rules require a check with that name.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Every PowerShell file parses (PowerShell 7)
+        shell: pwsh
+        run: ./.github/scripts/Test-PowerShellParse.ps1
+
+      - name: Every PowerShell file parses (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./.github/scripts/Test-PowerShellParse.ps1
+
+      - name: ROADMAP.md and TODO.md keep the shared layout
+        shell: pwsh
+        run: python .github/scripts/check_roadmap.py
