@@ -233,3 +233,4 @@ try {
     }
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+exit 0 # not the exit code of the refused curl.exe download above
