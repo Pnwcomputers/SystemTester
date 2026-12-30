@@ -198,6 +198,29 @@ try {
         Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     }
 
+    # --- The tool check says exactly what it found ---------------------------------
+    $SysinternalsPath = Join-Path $root 'Checked'
+    $ScriptRoot = $root
+    [void][System.IO.Directory]::CreateDirectory($SysinternalsPath)
+    $checked = 'psinfo coreinfo pslist handle clockres autorunsc du streams contig sigcheck testlimit diskext listdlls procexp autoruns psping' -split ' '
+    foreach ($t in $checked) { [System.IO.File]::WriteAllText((Join-Path $SysinternalsPath "$t.exe"), $microsoft.PadRight(60KB)) }
+    function Get-ToolCheckOutput {
+        $script:Said.Clear()
+        Test-ToolVerification
+        return ($script:Said -join "`n")
+    }
+    $text = Get-ToolCheckOutput
+    Assert-Test ($text -match 'STATUS: 16 of 16 tools have a valid Microsoft signature\n') 'All signed: the line says so and nothing else.'
+    Assert-Test ($text -notmatch 'ACTION:') 'All signed: nothing to do.'
+    [System.IO.File]::WriteAllText((Join-Path $SysinternalsPath 'du.exe'), 'NotSigned|'.PadRight(60KB))
+    $text = Get-ToolCheckOutput
+    Assert-Test ($text -match 'STATUS: 15 of 16 tools have a valid Microsoft signature; 1 not signed\n') 'An unsigned tool must be in the final line.'
+    Assert-Test ($text -notmatch 'safe to use' -and $text -match 'ACTION:') 'An unsigned tool must not be called safe.'
+    [System.IO.File]::WriteAllText((Join-Path $SysinternalsPath 'contig.exe'), 'Valid|CN=Someone Else, O=Someone Else, C=US'.PadRight(60KB))
+    [System.IO.File]::Delete((Join-Path $SysinternalsPath 'psping.exe'))
+    $text = Get-ToolCheckOutput
+    Assert-Test ($text -match 'STATUS: 13 of 16 tools have a valid Microsoft signature; 1 signed by another publisher; 1 not signed; 1 missing\n') 'Every kind of finding must be in the final line.'
+
     Microsoft.PowerShell.Utility\Write-Host "Download regression passed: $script:Assertions assertions" -ForegroundColor Green
 } finally {
     if ($server) {

@@ -147,6 +147,22 @@ function Test-ToolIntegrity {
     }
 }
 
+# One line that says what the tool check found, nothing more.
+function Get-ToolVerificationSummary {
+    param([Parameter(Mandatory)][hashtable]$Stats)
+    $total = 0
+    foreach ($count in $Stats.Values) { $total += $count }
+    $text = "$($Stats.VALID_MS) of $total tools have a valid Microsoft signature"
+    $labels = [ordered]@{
+        VALID_OTHER = "signed by another publisher"; NOT_SIGNED = "not signed"; BAD_SIGNATURE = "with a bad signature"
+        BAD_SIZE = "too small"; MISSING = "missing"; CHECK_FAILED = "could not be checked"
+    }
+    foreach ($key in $labels.Keys) {
+        if ($Stats[$key] -gt 0) { $text += "; $($Stats[$key]) $($labels[$key])" }
+    }
+    return [pscustomobject]@{ AllMicrosoft = ($total -gt 0 -and $Stats.VALID_MS -eq $total); Text = $text }
+}
+
 # Verify all tools
 function Test-ToolVerification {
     Write-Host "`n========================================" -ForegroundColor Cyan
@@ -208,14 +224,12 @@ function Test-ToolVerification {
     Write-Host "  Check Failed: $($stats.CHECK_FAILED)" -ForegroundColor Yellow
     Write-Host ""
     
-    $totalIssues = $stats.BAD_SIZE + $stats.BAD_SIGNATURE + $stats.MISSING + $stats.CHECK_FAILED
-    if ($totalIssues -eq 0 -and $stats.VALID_MS -gt 0) {
-        Write-Host "STATUS: All present tools are verified and safe to use" -ForegroundColor Green
-    } elseif ($totalIssues -gt 0) {
-        Write-Host "STATUS: $totalIssues issue(s) detected - recommend re-download" -ForegroundColor Yellow
-        if ($script:LaunchedViaBatch) {
-            Write-Host "ACTION: Use Batch Menu Option 5 to re-download tools" -ForegroundColor Yellow
-        }
+    $summary = Get-ToolVerificationSummary -Stats $stats
+    if ($summary.AllMicrosoft) {
+        Write-Host "STATUS: $($summary.Text)" -ForegroundColor Green
+    } else {
+        Write-Host "STATUS: $($summary.Text)" -ForegroundColor Yellow
+        Write-Host "ACTION: Don't run a tool that is not listed as [OK-MS]. Download the Sysinternals Suite again (launcher Option 5)." -ForegroundColor Yellow
     }
     Write-Host ""
 
