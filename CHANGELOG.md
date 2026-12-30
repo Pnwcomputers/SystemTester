@@ -13,8 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional read-only comparison of two saved Full Windows schema-v1 JSON reports: exact check identities, status/native exit changes and explicit one-sided coverage. Rejects ambiguous repeated checks and incompatible reports; no live diagnostics.
 
 ### 🔧 Changed
+- **Every download checks the server's certificate**, with no exceptions: the Sysinternals Suite, MSI Afterburner, FurMark and the network speed test now do what the Extra Test Tools already did. On a network that inspects web traffic with a certificate Windows doesn't trust, they fail, keep nothing and say to use another network or download by hand from the vendor page. The speed test says why it couldn't measure. The last WebClient fallback of the Sysinternals download is gone.
+- **Downloads are checked before use:** the Sysinternals download (Option 5) installs only programs with a valid Microsoft signature and names any it leaves out. MSI Afterburner and FurMark must have a valid signature, and the signer's name is shown; a file without one is deleted and the vendor page is given.
+- **Verify Tool Integrity** (Option 4) ends with what it found, for example "15 of 16 tools have a valid Microsoft signature; 1 not signed". Unsigned tools and tools from another publisher now count as something to act on.
+- `tests/downloads.Tests.ps1` checks certificates against a local server with an untrusted certificate, and fails if a certificate check is switched off in any script.
 - **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
 - **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
+
+### 🔧 Fixed
+- **Launcher:** the GPU Tools menu no longer shows GPU-Z and AMD drivers as both installed and missing, a failed interactive run no longer also prints "Completed successfully.", and the AMD page no longer runs its "found" and "not found" text together. The batch file check now fails on this kind of mistake.
 
 ### 🔧 Project
 - `ROADMAP.md` and `TODO.md` hold the plan and the next steps. The planned items listed here and in the README moved there.

@@ -147,6 +147,22 @@ function Test-ToolIntegrity {
     }
 }
 
+# One line that says what the tool check found, nothing more.
+function Get-ToolVerificationSummary {
+    param([Parameter(Mandatory)][hashtable]$Stats)
+    $total = 0
+    foreach ($count in $Stats.Values) { $total += $count }
+    $text = "$($Stats.VALID_MS) of $total tools have a valid Microsoft signature"
+    $labels = [ordered]@{
+        VALID_OTHER = "signed by another publisher"; NOT_SIGNED = "not signed"; BAD_SIGNATURE = "with a bad signature"
+        BAD_SIZE = "too small"; MISSING = "missing"; CHECK_FAILED = "could not be checked"
+    }
+    foreach ($key in $labels.Keys) {
+        if ($Stats[$key] -gt 0) { $text += "; $($Stats[$key]) $($labels[$key])" }
+    }
+    return [pscustomobject]@{ AllMicrosoft = ($total -gt 0 -and $Stats.VALID_MS -eq $total); Text = $text }
+}
+
 # Verify all tools
 function Test-ToolVerification {
     Write-Host "`n========================================" -ForegroundColor Cyan
@@ -208,14 +224,12 @@ function Test-ToolVerification {
     Write-Host "  Check Failed: $($stats.CHECK_FAILED)" -ForegroundColor Yellow
     Write-Host ""
     
-    $totalIssues = $stats.BAD_SIZE + $stats.BAD_SIGNATURE + $stats.MISSING + $stats.CHECK_FAILED
-    if ($totalIssues -eq 0 -and $stats.VALID_MS -gt 0) {
-        Write-Host "STATUS: All present tools are verified and safe to use" -ForegroundColor Green
-    } elseif ($totalIssues -gt 0) {
-        Write-Host "STATUS: $totalIssues issue(s) detected - recommend re-download" -ForegroundColor Yellow
-        if ($script:LaunchedViaBatch) {
-            Write-Host "ACTION: Use Batch Menu Option 5 to re-download tools" -ForegroundColor Yellow
-        }
+    $summary = Get-ToolVerificationSummary -Stats $stats
+    if ($summary.AllMicrosoft) {
+        Write-Host "STATUS: $($summary.Text)" -ForegroundColor Green
+    } else {
+        Write-Host "STATUS: $($summary.Text)" -ForegroundColor Yellow
+        Write-Host "ACTION: Don't run a tool that is not listed as [OK-MS]. Download the Sysinternals Suite again (launcher Option 5)." -ForegroundColor Yellow
     }
     Write-Host ""
 
@@ -1322,10 +1336,11 @@ function Test-NetworkSpeed {
 
     $tempFile    = $null
     $downloadDone = $false
+    $certProblem  = $false
 
     # ── Method 1: curl.exe (Win10 1803+ / Win11 built-in) ────────────────────────────
     # Uses WinHTTP/Schannel - supports TLS 1.3 natively, unaffected by .NET
-    # ServicePointManager, and handles VPN/proxy cert injection with --insecure.
+    # ServicePointManager.
     # This is the primary fix for the "underlying connection was closed" failures
     # seen with .NET WebRequest on some TLS 1.3-only endpoints.
     $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
@@ -1336,11 +1351,11 @@ function Test-NetworkSpeed {
             try {
                 Write-Host "Trying download test: $testUrl" -ForegroundColor Yellow
                 $sw = [System.Diagnostics.Stopwatch]::StartNew()
-                # --insecure bypasses cert check for VPN/proxy MITM (Mullvad, Tailscale, etc.)
                 # --location follows HTTP redirects; --retry 0 avoids double-counting time
                 & curl.exe --silent --show-error --location --output $tempFile `
-                    --max-time 60 --retry 0 --insecure $testUrl 2>&1 | Out-Null
+                    --max-time 60 --retry 0 $testUrl 2>&1 | Out-Null
                 $sw.Stop()
+                if (Test-CertificateFailure -CurlExitCode $LASTEXITCODE) { $certProblem = $true }
                 if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE" }
 
                 $sizeBytes = [double](Get-Item $tempFile -ErrorAction Stop).Length
@@ -1403,18 +1418,16 @@ function Test-NetworkSpeed {
         }
     }
 
-    # ── Method 3: Invoke-WebRequest (.NET, last resort, with TLS + cert workarounds) ─
+    # ── Method 3: Invoke-WebRequest (.NET, last resort, with TLS workaround) ─
     if (-not $downloadDone) {
         foreach ($testUrl in $testUrls) {
             if ($downloadDone) { break }
-            $prevCallback = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
             $prevProtocol = [Net.ServicePointManager]::SecurityProtocol
             $tempFile = $null
             try {
                 $tempFile = [System.IO.Path]::GetTempFileName()
                 Write-Host "Trying download test (IWR): $testUrl" -ForegroundColor Yellow
 
-                [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
                 $tlsProto = $prevProtocol
                 try { $tlsProto = $tlsProto -bor [Net.SecurityProtocolType]::Tls12 } catch {}
                 try { $tlsProto = $tlsProto -bor [Net.SecurityProtocolType]::Tls13 } catch {}
@@ -1424,9 +1437,6 @@ function Test-NetworkSpeed {
                 $iwc = Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue
                 $iwParams = @{ Uri=$testUrl; OutFile=$tempFile; ErrorAction="Stop"; TimeoutSec=60 }
                 if ($iwc -and $iwc.Parameters.ContainsKey('UseBasicParsing')) { $iwParams.UseBasicParsing = $true }
-                if ($PSVersionTable.PSVersion.Major -ge 7 -and $iwc -and $iwc.Parameters.ContainsKey('SkipCertificateCheck')) {
-                    $iwParams.SkipCertificateCheck = $true
-                }
                 Invoke-WebRequest @iwParams | Out-Null
                 $sw.Stop()
 
@@ -1447,10 +1457,10 @@ function Test-NetworkSpeed {
                 $downloadDone = $true
                 $status       = "SUCCESS"
             } catch {
+                if (Test-CertificateFailure -ErrorRecord $_) { $certProblem = $true }
                 Write-Host "  URL failed: $($_.Exception.Message)" -ForegroundColor DarkGray
                 $outputLines += "Tried $testUrl - Failed: $($_.Exception.Message)"
             } finally {
-                [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCallback
                 [Net.ServicePointManager]::SecurityProtocol = $prevProtocol
                 if ($tempFile -and (Test-Path $tempFile)) { Remove-Item $tempFile -ErrorAction SilentlyContinue }
             }
@@ -1462,6 +1472,9 @@ function Test-NetworkSpeed {
         $outputLines += "Internet Download Test: All methods failed"
         $outputLines += "  Methods tried: curl.exe (WinHTTP), BITS, Invoke-WebRequest (.NET)"
         $outputLines += "  Check firewall, VPN, or proxy settings"
+        if ($certProblem) {
+            $outputLines += "  A test server's certificate could not be verified. This network may inspect web traffic; test from another network."
+        }
     }
 
     $script:TestResults += @{
@@ -3045,24 +3058,47 @@ function Get-SystemTestAutoRunExitCode {
 # Shared file downloader - used by the GPU tool downloads and the Extra Test
 # Tools catalog. Tries curl.exe (WinHTTP/Schannel, native TLS 1.3) -> BITS ->
 # Invoke-WebRequest, stops on the first method that produces a file of at
-# least MinBytes. Returns an object: Success, Method, Bytes, Error.
+# least MinBytes. Returns an object: Success, Method, Bytes, Error,
+# CertificateProblem.
 #
-# -AllowCertBypass keeps the v2.6 GPU-download behavior (curl --insecure and a
-# permissive cert callback for IWR) for VPN/TLS-inspection environments. The
-# Extra Test Tools catalog does NOT use it: those downloads are executables
-# checked against a SHA-256 / Authenticode signature, and a bypassed TLS
-# channel would let a man-in-the-middle swap both the file and its hash.
+# The server's certificate is always checked. When that fails nothing is kept and
+# CertificateProblem is set, so the caller can say what to do (Write-DownloadHelp).
 # =============================================================================
+# True when a download failed because the server's certificate could not be
+# verified: curl.exe exit 51/60, or a .NET TLS trust error (any Windows language).
+function Test-CertificateFailure {
+    param([int]$CurlExitCode = 0, $ErrorRecord)
+    if ($CurlExitCode -in 51, 60) { return $true }
+    $ex = if ($ErrorRecord) { $ErrorRecord.Exception } else { $null }
+    while ($ex) {
+        if ($ex -is [System.Security.Authentication.AuthenticationException]) { return $true }
+        if ($ex -is [System.Net.WebException] -and $ex.Status -eq [System.Net.WebExceptionStatus]::TrustFailure) { return $true }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
+# What to do after a failed download.
+function Write-DownloadHelp {
+    param([Parameter(Mandatory)]$Download, [Parameter(Mandatory)][string]$Page)
+    if ($Download.CertificateProblem) {
+        Write-Host "  The server's certificate could not be verified, so nothing was kept." -ForegroundColor Red
+    }
+    Write-Host "  A network that inspects web traffic (company filter, some VPNs and antivirus) can cause this." -ForegroundColor Yellow
+    Write-Host "  Retry on another network, or download it by hand in a browser from the vendor page:" -ForegroundColor Yellow
+    Write-Host "    $Page" -ForegroundColor Yellow
+    Write-Host "  If the browser warns about the certificate too, stop there and use another network." -ForegroundColor Yellow
+}
+
 function Invoke-FileDownload {
     param(
         [Parameter(Mandatory)][string]$Url,
         [Parameter(Mandatory)][string]$OutFile,
         [long]$MinBytes = 1KB,
-        [int]$TimeoutSec = 300,
-        [switch]$AllowCertBypass
+        [int]$TimeoutSec = 300
     )
 
-    $result = [pscustomobject]@{ Success = $false; Method = ""; Bytes = 0; Error = "(none)" }
+    $result = [pscustomobject]@{ Success = $false; Method = ""; Bytes = 0; Error = "(none)"; CertificateProblem = $false }
     $outDir = Split-Path -Parent $OutFile
     if ($outDir -and -not (Test-Path $outDir)) {
         New-Item -ItemType Directory -Path $outDir -Force | Out-Null
@@ -3095,13 +3131,13 @@ function Invoke-FileDownload {
                       '--max-time', "$TimeoutSec", '--retry', '1',
                       '--user-agent', "SystemTester/$script:VERSION",
                       '--output', $OutFile)
-        if ($AllowCertBypass) { $curlArgs += '--insecure' }
         $curlArgs += $Url
         & $curlCmd.Source @curlArgs 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
             if (& $checkFile "curl.exe") { return $result }
         } else {
             $result.Error = "curl exited $LASTEXITCODE"
+            if (Test-CertificateFailure -CurlExitCode $LASTEXITCODE) { $result.CertificateProblem = $true }
             Write-Host "  curl.exe failed (exit $LASTEXITCODE)" -ForegroundColor DarkYellow
             Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
         }
@@ -3121,14 +3157,10 @@ function Invoke-FileDownload {
 
     # Method 3: Invoke-WebRequest (.NET) with TLS 1.2/1.3 added, not assigned
     Write-Host "  Trying Invoke-WebRequest..." -ForegroundColor Yellow
-    $prevCb   = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
     $prevProt = [Net.ServicePointManager]::SecurityProtocol
     $prevPref = $ProgressPreference
     try {
         $ProgressPreference = 'SilentlyContinue'
-        if ($AllowCertBypass) {
-            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-        }
         $proto = $prevProt
         try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls12 } catch {}
         try { $proto = $proto -bor [Net.SecurityProtocolType]::Tls13 } catch {}
@@ -3139,17 +3171,14 @@ function Invoke-FileDownload {
             TimeoutSec = $TimeoutSec; UserAgent = "SystemTester/$script:VERSION"
             ErrorAction = 'Stop'
         }
-        if ($AllowCertBypass -and $PSVersionTable.PSVersion.Major -ge 7) {
-            $iwParams.SkipCertificateCheck = $true
-        }
         Invoke-WebRequest @iwParams
         if (& $checkFile "Invoke-WebRequest") { return $result }
     } catch {
         $result.Error = $_.Exception.Message
+        if (Test-CertificateFailure -ErrorRecord $_) { $result.CertificateProblem = $true }
         Write-Host "  Invoke-WebRequest failed: $($result.Error)" -ForegroundColor DarkYellow
         Remove-Item $OutFile -Force -ErrorAction SilentlyContinue
     } finally {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $prevCb
         [Net.ServicePointManager]::SecurityProtocol = $prevProt
         $ProgressPreference = $prevPref
     }
@@ -3191,10 +3220,81 @@ function Get-WebText {
     }
 }
 
+# Signature check of a downloaded GPU tool: the EXE itself, or every EXE in a ZIP.
+# The publishers' signer names are not recorded here, so any valid signature is
+# accepted and the signer is shown. Returns Ok and Text (signer, or what is wrong).
+function Test-GPUToolPackage {
+    param([Parameter(Mandatory)][string]$Path)
+    $stage = "$Path.check"
+    try {
+        if ($Path -like '*.zip') {
+            Expand-Archive -LiteralPath $Path -DestinationPath $stage -Force -ErrorAction Stop | Out-Null
+            $programs = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object { $_.Extension -eq '.exe' })
+        } else {
+            $programs = @(Get-Item -LiteralPath $Path -ErrorAction Stop)
+        }
+        if ($programs.Count -eq 0) { return [pscustomobject]@{ Ok = $false; Text = "no program found in the package" } }
+        $signers = @()
+        foreach ($program in $programs) {
+            $sig = Test-ExtraToolSignature -Entry @{ Key = $program.Name } -Path $program.FullName -AtDownload
+            if ($sig.Status -ne "Valid") {
+                $why = if ($sig.Status -eq "NotSigned") { "not signed, so its publisher can't be checked" } else { $sig.State }
+                return [pscustomobject]@{ Ok = $false; Text = "$($program.Name): $why" }
+            }
+            $signers += ($sig.State -replace '^valid: ', '')
+        }
+        return [pscustomobject]@{ Ok = $true; Text = (@($signers | Select-Object -Unique) -join '; ') }
+    } catch {
+        return [pscustomobject]@{ Ok = $false; Text = "could not be checked: $($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Unpack a downloaded Sysinternals ZIP - called from SystemTester.bat (Option 5).
+# Every program in it must have a valid Microsoft signature; one that doesn't is
+# named and left out. Returns $true when at least one EXE was installed.
+function Install-SysinternalsSuite {
+    param([Parameter(Mandatory)][string]$ZipFile, [Parameter(Mandatory)][string]$TargetDir)
+    $stage = "$TargetDir.new"
+    $publisher = @{ Signer = '(^|, )O=Microsoft Corporation(,|$)' }
+    try {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
+        Expand-Archive -LiteralPath $ZipFile -DestinationPath $stage -Force -ErrorAction Stop | Out-Null
+        Write-Host "Checking signatures..." -ForegroundColor Yellow
+        $installed = 0; $leftOut = 0
+        foreach ($file in @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object { $_.Extension -in '.exe', '.dll', '.sys', '.com' })) {
+            $sig = Test-ExtraToolSignature -Entry $publisher -Path $file.FullName -AtDownload
+            if ($sig.Ok) {
+                if ($file.Extension -eq '.exe') { $installed++ }
+                continue
+            }
+            Write-Host "  LEFT OUT: $($file.Name) - $($sig.State)" -ForegroundColor Red
+            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+            $leftOut++
+        }
+        if ($installed -eq 0) {
+            Write-Host "ERROR: No tool in the download has a valid Microsoft signature. Nothing was installed." -ForegroundColor Red
+            return $false
+        }
+        if (-not (Test-Path -LiteralPath $TargetDir)) { New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null }
+        Get-ChildItem -LiteralPath $stage -Force | Copy-Item -Destination $TargetDir -Recurse -Force -ErrorAction Stop
+        Write-Host "$installed tools installed, each with a valid Microsoft signature." -ForegroundColor Green
+        if ($leftOut) { Write-Host "$leftOut file(s) left out, see above. An older copy in the folder was not changed." -ForegroundColor Yellow }
+        return $true
+    } catch {
+        Write-Host "ERROR: Could not install the tools: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # GPU Tool auto-downloader — called from SystemTester.bat via -DownloadGPUTool param.
 # Uses curl.exe -> BITS -> Invoke-WebRequest in order, stops on first success.
 # Keeping this in PS1 avoids all cmd.exe ^ continuation / delayed-expansion escaping
 # issues that corrupt inline -Command blocks containing ! { } characters.
+# Returns $true when the tool was downloaded, $false otherwise.
 function Invoke-GPUToolDownload {
     param([string]$Tool, [string]$TargetDir)
 
@@ -3207,17 +3307,19 @@ function Invoke-GPUToolDownload {
             Url      = "https://download.msi.com/uti_exe/vga/MSIAfterburnerSetup.zip"
             File     = "MSIAfterburnerSetup.zip"
             MinBytes = 1MB
+            Page     = "https://www.msi.com/Landing/afterburner"
             Note     = "Extract the ZIP and run MSIAfterburnerSetup.exe to install."
         }}
         "FurMark" { @{
             Url      = "https://geeks3d.com/dl/get/777"
             File     = "FurMark_Setup.exe"
             MinBytes = 500KB
+            Page     = "https://geeks3d.com/furmark/"
             Note     = "Run FurMark_Setup.exe to install. Generates significant GPU heat - monitor temps."
         }}
         default {
             Write-Host "Unknown tool: $Tool" -ForegroundColor Red
-            exit 1
+            return $false
         }
     }
 
@@ -3231,22 +3333,28 @@ function Invoke-GPUToolDownload {
     Write-Host "  Trying curl.exe, BITS, then Invoke-WebRequest..." -ForegroundColor DarkGray
     Write-Host ""
 
-    # Shared downloader (v3.2). -AllowCertBypass keeps the v2.6 behavior for
-    # these two installers (VPN / TLS-inspection environments).
-    $dl      = Invoke-FileDownload -Url $url -OutFile $outFile -MinBytes $config.MinBytes -TimeoutSec 180 -AllowCertBypass
-    $ok      = $dl.Success
-    $lastErr = $dl.Error
+    $dl = Invoke-FileDownload -Url $url -OutFile $outFile -MinBytes $config.MinBytes -TimeoutSec 180
 
     Write-Host ""
-    if ($ok) {
-        Write-Host "SUCCESS: $Tool downloaded" -ForegroundColor Green
-        Write-Host "Saved to: $outFile" -ForegroundColor White
-        Write-Host $config.Note -ForegroundColor Cyan
-    } else {
+    if (-not $dl.Success) {
         Write-Host "ERROR: All download methods failed" -ForegroundColor Red
-        Write-Host "Last error: $lastErr" -ForegroundColor Red
-        exit 1
+        Write-Host "Last error: $($dl.Error)" -ForegroundColor Red
+        Write-DownloadHelp -Download $dl -Page $config.Page
+        return $false
     }
+    $check = Test-GPUToolPackage -Path $outFile
+    if (-not $check.Ok) {
+        Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+        Write-Host "ERROR: $Tool was downloaded but not kept - $($check.Text)" -ForegroundColor Red
+        Write-Host "  Download it by hand from the vendor page: $($config.Page)" -ForegroundColor Yellow
+        return $false
+    }
+    Write-Host "SUCCESS: $Tool downloaded" -ForegroundColor Green
+    Write-Host "Saved to: $outFile" -ForegroundColor White
+    Write-Host "Valid signature from: $($check.Text)" -ForegroundColor White
+    Write-Host "Check that this is the publisher you expect before you run it." -ForegroundColor Yellow
+    Write-Host $config.Note -ForegroundColor Cyan
+    return $true
 }
 
 
@@ -3679,8 +3787,7 @@ function Install-ExtraTool {
     $dl = Invoke-FileDownload -Url $src.Url -OutFile $dlFile -MinBytes $Entry.MinBytes
     if (-not $dl.Success) {
         Write-Host "  ERROR: All download methods failed. Last error: $($dl.Error)" -ForegroundColor Red
-        Write-Host "  If you are on a VPN with TLS inspection, disconnect it and retry." -ForegroundColor Yellow
-        Write-Host "  Manual download: $($Entry.Homepage)" -ForegroundColor Yellow
+        Write-DownloadHelp -Download $dl -Page $Entry.Homepage
         return "Failed"
     }
 
@@ -4342,8 +4449,8 @@ if ($MyInvocation.InvocationName -ne '.') {
     # Runs without the interactive menu or test suite.
     if ($DownloadGPUTool) {
         if (-not $DownloadDir) { $DownloadDir = Join-Path $ScriptRoot "Tools" }
-        Invoke-GPUToolDownload -Tool $DownloadGPUTool -TargetDir $DownloadDir
-        exit 0
+        if (Invoke-GPUToolDownload -Tool $DownloadGPUTool -TargetDir $DownloadDir) { exit 0 }
+        exit 1
     }
 
     # Download-only mode: Extra Test Tools (batch Main Menu Option 7, or scripted:

@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'SystemTester.ps1'
+      - 'SystemTester.bat'
       - 'SystemTester-Recovery.ps1'
       - 'SystemTester-Offline.psm1'
       - 'Compare-SystemTesterReports.ps1'
@@ -15,6 +16,7 @@ on:
       - 'tests/offline.Tests.ps1'
       - 'tests/reporting.Tests.ps1'
       - 'tests/extratools.Tests.ps1'
+      - 'tests/downloads.Tests.ps1'
       - '.github/workflows/reporting-regression.yml'
   workflow_dispatch:
 
@@ -43,6 +45,12 @@ jobs:
       - name: PowerShell 7 extra tools fixtures
         shell: pwsh
         run: ./tests/extratools.Tests.ps1
+      - name: Windows PowerShell 5.1 download fixtures
+        shell: powershell
+        run: ./tests/downloads.Tests.ps1
+      - name: PowerShell 7 download fixtures
+        shell: pwsh
+        run: ./tests/downloads.Tests.ps1
       - name: Windows PowerShell 5.1 offline fixtures
         shell: powershell
         run: ./tests/offline.Tests.ps1

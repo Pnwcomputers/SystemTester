@@ -79,8 +79,8 @@ v3.3 also adds optional shared toolkit cases for both editions, Recovery Edition
 | **2** | Run ALL Tests Automatically | Launches the entire diagnostic suite sequentially in zero-touch automated mode. |
 | **3** | Fix PowerShell Execution Policy | Resolves local execution policy restrictions blocking PowerShell script execution. |
 | **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries, then re-checks each downloaded extra test tool against the SHA-256 recorded at download and its signature. |
-| **5** | Download/Update Sysinternals Suite | Automatically fetches or updates the required Sysinternals toolkit binaries. |
-| **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. |
+| **5** | Download/Update Sysinternals Suite | Fetches or updates the Sysinternals tools. Only programs with a valid Microsoft signature are installed. |
+| **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. MSI Afterburner and FurMark downloads are kept only with a valid signature, and the signer is shown. |
 | **7** | Extra Test Tools | Downloads, runs and update-checks portable third-party test tools (disk health, disk speed, sensors, CPU/RAM stress, BSOD analysis) kept in `Tools\`. |
 | **8** | Help / Troubleshooting | Displays common error resolutions, execution policy guides, and usage details. |
 | **9** | Exit | Safely closes the utility launcher. |
@@ -298,7 +298,8 @@ CI runs the reporting, extra tools, offline and case contract fixture tests unde
 | "Access denied" errors | Right-click `SystemTester.bat` and choose "Run as administrator" |
 | Sysinternals tools not found | Use launcher Menu Option 5 to auto-download (~35 MB from Microsoft) |
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
-| Extra Test Tools download fails | Disconnect any TLS-inspecting VPN/proxy and retry; a "SHA-256 mismatch" means the file was not the expected release and nothing is kept |
+| A download fails with a certificate error | The network may inspect web traffic. Use another network, or download by hand from the vendor page the message shows |
+| Extra Test Tools download fails | Retry on a network that doesn't inspect web traffic; a "SHA-256 mismatch" means the file was not the expected release and nothing is kept |
 | CrystalDiskInfo / BlueScreenView SKIPPED in the report | Download them first (Option 7) and run SystemTester as administrator |
 
 More fixes (network, reports, DISM/SFC, WHEA, Windows Update, GPU, Sysinternals) are in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
@@ -336,6 +337,7 @@ SystemTester/
 │   └── FIXTURE-VALIDATION.md
 ├── tests/
 │   ├── reporting.Tests.ps1
+│   ├── downloads.Tests.ps1
 │   ├── extratools.Tests.ps1
 │   └── offline.Tests.ps1
 ├── Troubleshooting/
@@ -455,6 +457,7 @@ Run the safe fixture regression checks (the same ones CI runs) without touching 
 ```powershell
 .\tests\reporting.Tests.ps1
 .\tests\extratools.Tests.ps1
+.\tests\downloads.Tests.ps1
 .\tests\offline.Tests.ps1
 .\toolkit\Test-PnwcToolkit.ps1
 ```

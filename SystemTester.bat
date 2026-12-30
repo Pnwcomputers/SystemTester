@@ -193,7 +193,7 @@ if "%ST_DEBUG%"=="1" set "PS_EXTRA=-NoExit"
 powershell.exe -NoProfile -ExecutionPolicy Bypass %PS_EXTRA% -File "%SCRIPT_PS1%"
 echo.
 if errorlevel 1 (
-    echo [ERROR] Script failed (code: %errorlevel%)
+    echo [ERROR] Script failed ^(code: %errorlevel%^)
     pause
 ) else (
     echo Completed successfully.
@@ -303,19 +303,16 @@ echo Downloading...
 ::   2. Try BITS first (Start-BitsTransfer) - HTTP/2 capable, resumable,
 ::      uses the BITS service which handles modern protocols cleanly.
 ::   3. Fall back to Invoke-WebRequest (matches v2.4 behavior).
-::   4. Final fallback: System.Net.WebClient with cert validation bypass
-::      for VPN/proxy TLS-inspection environments (Mullvad, Tailscale).
-::   5. Save and restore both SecurityProtocol and the cert callback so
-::      the script doesn't leave the PowerShell session in a weakened state.
-::   6. Each method reports specifically which one failed and which one
+::   4. Save and restore SecurityProtocol.
+::   5. Each method reports specifically which one failed and which one
 ::      worked, so future debugging is not a guessing game.
+:: The server's certificate is always checked. If that fails, nothing is kept.
 :: ============================================================================
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ProgressPreference='SilentlyContinue';" ^
     "$url='%DOWNLOAD_URL%';" ^
     "$out='%ZIP_FILE%';" ^
     "$timeout=%DOWNLOAD_TIMEOUT_SEC%;" ^
-    "$origCallback=[Net.ServicePointManager]::ServerCertificateValidationCallback;" ^
     "$origProtocol=[Net.ServicePointManager]::SecurityProtocol;" ^
     "try {" ^
     "  $proto=[Net.ServicePointManager]::SecurityProtocol;" ^
@@ -337,16 +334,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "      if (Test-Path $out) { $ok=$true; Write-Host '  [Method: Invoke-WebRequest]' -ForegroundColor DarkGray }" ^
     "    } catch { $lastErr=$_.Exception.Message; Write-Host ('  Invoke-WebRequest failed: ' + $lastErr) -ForegroundColor DarkYellow }" ^
     "  }" ^
-    "  if (-not $ok) {" ^
-    "    try {" ^
-    "      [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true };" ^
-    "      $wc=New-Object System.Net.WebClient;" ^
-    "      $wc.Headers.Add('User-Agent','Mozilla/5.0 SystemTester/2.5');" ^
-    "      $wc.DownloadFile($url,$out);" ^
-    "      $wc.Dispose();" ^
-    "      if (Test-Path $out) { $ok=$true; Write-Host '  [Method: WebClient + cert bypass]' -ForegroundColor DarkGray }" ^
-    "    } catch { $lastErr=$_.Exception.Message; Write-Host ('  WebClient failed: ' + $lastErr) -ForegroundColor DarkYellow }" ^
-    "  }" ^
     "  if ($ok) {" ^
     "    Write-Host 'Download complete' -ForegroundColor Green" ^
     "  } else {" ^
@@ -354,16 +341,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    exit 1" ^
     "  }" ^
     "} finally {" ^
-    "  [Net.ServicePointManager]::ServerCertificateValidationCallback = $origCallback;" ^
     "  [Net.ServicePointManager]::SecurityProtocol = $origProtocol;" ^
     "}"
 
 if errorlevel 1 (
     echo.
-    echo Download failed via all methods ^(BITS, Invoke-WebRequest, WebClient^).
-    echo If you are on a VPN with TLS inspection, try disconnecting it and retrying.
-    echo Manual fallback: %DOWNLOAD_URL%
-    echo                  Extract to: %SYSINT_DIR%
+    echo Download failed via all methods ^(BITS, Invoke-WebRequest^).
+    echo If the error above is about a certificate or trust, this network may
+    echo inspect web traffic ^(company filter, some VPNs and antivirus^).
+    echo Retry on another network, or download it by hand in a browser:
+    echo   Vendor page: https://learn.microsoft.com/sysinternals/downloads/sysinternals-suite
+    echo   Direct file: %DOWNLOAD_URL%
+    echo   Extract to:  %SYSINT_DIR%
+    echo If the browser warns about the certificate too, use another network.
     if exist "%ZIP_FILE%" del "%ZIP_FILE%" 2>nul
     pause
     goto MENU
@@ -386,11 +376,14 @@ if %FILE_SIZE% LSS %MIN_ZIP_SIZE% (
 echo File downloaded: %FILE_SIZE% bytes
 echo.
 echo Extracting...
-if not exist "%SYSINT_DIR%" mkdir "%SYSINT_DIR%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%ZIP_FILE%' -DestinationPath '%SYSINT_DIR%' -Force; Write-Host 'Extracted successfully' -ForegroundColor Green"
+:: The PS1 unpacks to a staging folder, keeps only programs with a valid
+:: Microsoft signature and then copies them into place.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { . $env:SCRIPT_PS1; if (Install-SysinternalsSuite -ZipFile $env:ZIP_FILE -TargetDir $env:SYSINT_DIR) { exit 0 } } catch { Write-Host $_ -ForegroundColor Red }; exit 1"
 
 if errorlevel 1 (
-    echo [ERROR] Extraction failed. Remove any partial files and retry.
+    echo [ERROR] The tools were not installed. See the reason above.
+    echo Retry, or download them by hand from the vendor page:
+    echo   https://learn.microsoft.com/sysinternals/downloads/sysinternals-suite
     if exist "%ZIP_FILE%" del "%ZIP_FILE%" 2>nul
     pause
     goto MENU
@@ -400,7 +393,7 @@ del "%ZIP_FILE%" 2>nul
 echo.
 set "TOOL_COUNT=0"
 for %%F in ("%SYSINT_DIR%\*.exe") do set /a TOOL_COUNT+=1
-echo [SUCCESS] %TOOL_COUNT% tools installed in %SYSINT_DIR%
+echo [OK] %TOOL_COUNT% tools are now in %SYSINT_DIR%
 echo.
 echo TIP: Use Menu Option 4 to verify tool integrity
 echo.
@@ -460,9 +453,9 @@ if exist "%GPUZ_PATH%" (
     for %%A in ("%GPUZ_PATH%") do set "GPUZ_SIZE=%%~zA"
     if not defined GPUZ_SIZE set "GPUZ_SIZE=0"
     if !GPUZ_SIZE! LSS 500000 (
-        echo [!] GPU-Z.exe - File appears incomplete (!GPUZ_SIZE! bytes)
+        echo [^^!] GPU-Z.exe - File appears incomplete ^(!GPUZ_SIZE! bytes^)
     ) else (
-        echo [OK] GPU-Z.exe - Installed (!GPUZ_SIZE! bytes)
+        echo [OK] GPU-Z.exe - Installed ^(!GPUZ_SIZE! bytes^)
     )
 ) else (
     echo [ ] GPU-Z.exe - Not installed
@@ -479,7 +472,7 @@ set "AMD_COUNT="
 for /f %%A in ('powershell -NoProfile -Command "(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object { Get-ItemProperty $_.PsPath -ErrorAction SilentlyContinue } | Where-Object { $_.DriverDesc -match 'AMD|Radeon' }).Count" 2^>nul') do set "AMD_COUNT=%%A"
 if not defined AMD_COUNT set "AMD_COUNT=0"
 if not "!AMD_COUNT!"=="0" (
-    echo [OK] AMD GPU Drivers - Detected (!AMD_COUNT! device^(s^))
+    echo [OK] AMD GPU Drivers - Detected ^(!AMD_COUNT! device^(s^)^)
 ) else (
     echo [ ] AMD GPU Drivers - Not detected
 )
@@ -591,7 +584,7 @@ if exist "%NVIDIA_SMI%" (
     echo Full nvidia-smi output:
     "%NVIDIA_SMI%"
 ) else (
-    echo [!] NVIDIA-SMI not found
+    echo [^^!] NVIDIA-SMI not found
     echo.
     echo This tool is included with NVIDIA GPU drivers.
     echo.
@@ -639,13 +632,13 @@ if not "!AMD_COUNT!"=="0" (
     echo       nvidia-smi by default.
     echo.
     echo AMD Tools available:
-    echo - AMD Radeon Software (included with drivers)
-    echo - AMD Cleanup Utility (for driver issues)
+    echo - AMD Radeon Software ^(included with drivers^)
+    echo - AMD Cleanup Utility ^(for driver issues^)
     echo.
     echo Update drivers from:
     echo https://www.amd.com/en/support
 ) else (
-    echo [!] AMD GPU not detected
+    echo [^^!] AMD GPU not detected
     echo.
     echo If you have an AMD GPU but it's not detected:
     echo 1. Update AMD drivers from: https://www.amd.com/en/support
@@ -758,7 +751,7 @@ echo --------------------------------------------------------
 :: GPU-Z
 if exist "%GPU_TOOLS_DIR%\GPU-Z.exe" (
     for %%A in ("%GPU_TOOLS_DIR%\GPU-Z.exe") do (
-        if %%~zA LSS 500000 (echo [!] GPU-Z.exe - Incomplete ^(%%~zA bytes^)) else (echo [OK] GPU-Z.exe - Installed ^(%%~zA bytes^))
+        if %%~zA LSS 500000 (echo [^^!] GPU-Z.exe - Incomplete ^(%%~zA bytes^)) else (echo [OK] GPU-Z.exe - Installed ^(%%~zA bytes^))
     )
 ) else (echo [ ] GPU-Z.exe          - Not installed)
 
@@ -965,8 +958,10 @@ echo.
 echo 4. DOWNLOAD FAILS (SSL/TLS / connection closed)
 echo    Cause: Forced TLS 1.2-only (v2.4) dropped TLS 1.3 support after
 echo    Microsoft/Akamai endpoint hardening around April 2026.
-echo    v2.5 fix: tries BITS, then Invoke-WebRequest, then WebClient,
+echo    v2.5 fix: tries BITS, then Invoke-WebRequest,
 echo    with TLS 1.2 + 1.3 negotiated additively.
+echo    A certificate error means the server could not be verified. The network
+echo    may inspect web traffic: use another network, or download by hand.
 echo    Manual fallback:
 echo    https://download.sysinternals.com/files/SysinternalsSuite.zip
 echo    Extract to: %SCRIPT_DIR%\Sysinternals\
