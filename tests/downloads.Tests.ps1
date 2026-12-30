@@ -100,7 +100,9 @@ try {
 
     $out = Join-Path $root 'tool.bin'
     $url = "https://127.0.0.1:$($listener.LocalEndpoint.Port)/tool.bin"
-    $dl = Invoke-FileDownload -Url $url -OutFile $out -MinBytes 1KB -TimeoutSec 20
+    # With 'Stop', Windows PowerShell 5.1 throws on anything curl.exe writes to stderr. SystemTester runs with the default.
+    $ErrorActionPreference = 'Continue'
+    try { $dl = Invoke-FileDownload -Url $url -OutFile $out -MinBytes 1KB -TimeoutSec 20 } finally { $ErrorActionPreference = 'Stop' }
     Assert-Test ($state.Connections -gt 0) 'The test server must have been reached.'
     Assert-Test (-not $dl.Success) 'A download from a server with an untrusted certificate must fail.'
     Assert-Test (-not (Test-Path -LiteralPath $out)) 'A refused download must leave no file.'
