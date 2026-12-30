@@ -15,16 +15,6 @@ New ideas go in as proposals, at the end, marked "proposal" under From.
 
 ## Open
 
-### ST-01: A nearly full drive gets a warning
-
-- **Milestone:** M1
-- **Needs:** nothing
-- **From:** review of Dec 29
-- **Why:** The drive check writes free space with one decimal (`8.4%`), but the summary looks for whole numbers only (`\((\d+)%\)`). A drive with 8.4% free gets no warning; one with exactly 8% does.
-- **Where:** `SystemTester.ps1` (line 510 writes it, lines 2651 to 2653 read it), `tests/reporting.Tests.ps1`
-- **Done when:** a test with 8.4% free sees the critical warning, one with 50.5% free sees none, and one with 8% still sees it.
-- **Issue:** none yet
-
 ### ST-02: "No malware indicators" is only said when every scan ran
 
 - **Milestone:** M1
@@ -107,5 +97,6 @@ New ideas go in as proposals, at the end, marked "proposal" under From.
 
 ## Done
 
+- ST-01: Decimal and whole-number free-space warnings are preserved in the saved summary (#47)
 - ST-00: One roadmap and to-do list, a lint check that can fail, and the `build` and `test` checks the branch rules ask for (Dec 29, 2026)
 - ST-04: The launcher says a tool is missing when it is, no longer reports success after a failed run, and the batch check fails if either slip comes back (Dec 29, 2026)
