@@ -303,19 +303,16 @@ echo Downloading...
 ::   2. Try BITS first (Start-BitsTransfer) - HTTP/2 capable, resumable,
 ::      uses the BITS service which handles modern protocols cleanly.
 ::   3. Fall back to Invoke-WebRequest (matches v2.4 behavior).
-::   4. Final fallback: System.Net.WebClient with cert validation bypass
-::      for VPN/proxy TLS-inspection environments (Mullvad, Tailscale).
-::   5. Save and restore both SecurityProtocol and the cert callback so
-::      the script doesn't leave the PowerShell session in a weakened state.
-::   6. Each method reports specifically which one failed and which one
+::   4. Save and restore SecurityProtocol.
+::   5. Each method reports specifically which one failed and which one
 ::      worked, so future debugging is not a guessing game.
+:: The server's certificate is always checked. If that fails, nothing is kept.
 :: ============================================================================
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ProgressPreference='SilentlyContinue';" ^
     "$url='%DOWNLOAD_URL%';" ^
     "$out='%ZIP_FILE%';" ^
     "$timeout=%DOWNLOAD_TIMEOUT_SEC%;" ^
-    "$origCallback=[Net.ServicePointManager]::ServerCertificateValidationCallback;" ^
     "$origProtocol=[Net.ServicePointManager]::SecurityProtocol;" ^
     "try {" ^
     "  $proto=[Net.ServicePointManager]::SecurityProtocol;" ^
@@ -337,16 +334,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "      if (Test-Path $out) { $ok=$true; Write-Host '  [Method: Invoke-WebRequest]' -ForegroundColor DarkGray }" ^
     "    } catch { $lastErr=$_.Exception.Message; Write-Host ('  Invoke-WebRequest failed: ' + $lastErr) -ForegroundColor DarkYellow }" ^
     "  }" ^
-    "  if (-not $ok) {" ^
-    "    try {" ^
-    "      [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true };" ^
-    "      $wc=New-Object System.Net.WebClient;" ^
-    "      $wc.Headers.Add('User-Agent','Mozilla/5.0 SystemTester/2.5');" ^
-    "      $wc.DownloadFile($url,$out);" ^
-    "      $wc.Dispose();" ^
-    "      if (Test-Path $out) { $ok=$true; Write-Host '  [Method: WebClient + cert bypass]' -ForegroundColor DarkGray }" ^
-    "    } catch { $lastErr=$_.Exception.Message; Write-Host ('  WebClient failed: ' + $lastErr) -ForegroundColor DarkYellow }" ^
-    "  }" ^
     "  if ($ok) {" ^
     "    Write-Host 'Download complete' -ForegroundColor Green" ^
     "  } else {" ^
@@ -354,16 +341,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    exit 1" ^
     "  }" ^
     "} finally {" ^
-    "  [Net.ServicePointManager]::ServerCertificateValidationCallback = $origCallback;" ^
     "  [Net.ServicePointManager]::SecurityProtocol = $origProtocol;" ^
     "}"
 
 if errorlevel 1 (
     echo.
-    echo Download failed via all methods ^(BITS, Invoke-WebRequest, WebClient^).
-    echo If you are on a VPN with TLS inspection, try disconnecting it and retrying.
-    echo Manual fallback: %DOWNLOAD_URL%
-    echo                  Extract to: %SYSINT_DIR%
+    echo Download failed via all methods ^(BITS, Invoke-WebRequest^).
+    echo If the error above is about a certificate or trust, this network may
+    echo inspect web traffic ^(company filter, some VPNs and antivirus^).
+    echo Retry on another network, or download it by hand in a browser:
+    echo   Vendor page: https://learn.microsoft.com/sysinternals/downloads/sysinternals-suite
+    echo   Direct file: %DOWNLOAD_URL%
+    echo   Extract to:  %SYSINT_DIR%
+    echo If the browser warns about the certificate too, use another network.
     if exist "%ZIP_FILE%" del "%ZIP_FILE%" 2>nul
     pause
     goto MENU
@@ -965,8 +955,10 @@ echo.
 echo 4. DOWNLOAD FAILS (SSL/TLS / connection closed)
 echo    Cause: Forced TLS 1.2-only (v2.4) dropped TLS 1.3 support after
 echo    Microsoft/Akamai endpoint hardening around April 2026.
-echo    v2.5 fix: tries BITS, then Invoke-WebRequest, then WebClient,
+echo    v2.5 fix: tries BITS, then Invoke-WebRequest,
 echo    with TLS 1.2 + 1.3 negotiated additively.
+echo    A certificate error means the server could not be verified. The network
+echo    may inspect web traffic: use another network, or download by hand.
 echo    Manual fallback:
 echo    https://download.sysinternals.com/files/SysinternalsSuite.zip
 echo    Extract to: %SCRIPT_DIR%\Sysinternals\

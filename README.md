@@ -298,7 +298,8 @@ CI runs the reporting, extra tools, offline and case contract fixture tests unde
 | "Access denied" errors | Right-click `SystemTester.bat` and choose "Run as administrator" |
 | Sysinternals tools not found | Use launcher Menu Option 5 to auto-download (~35 MB from Microsoft) |
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
-| Extra Test Tools download fails | Disconnect any TLS-inspecting VPN/proxy and retry; a "SHA-256 mismatch" means the file was not the expected release and nothing is kept |
+| A download fails with a certificate error | The network may inspect web traffic. Use another network, or download by hand from the vendor page the message shows |
+| Extra Test Tools download fails | Retry on a network that doesn't inspect web traffic; a "SHA-256 mismatch" means the file was not the expected release and nothing is kept |
 | CrystalDiskInfo / BlueScreenView SKIPPED in the report | Download them first (Option 7) and run SystemTester as administrator |
 
 More fixes (network, reports, DISM/SFC, WHEA, Windows Update, GPU, Sysinternals) are in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

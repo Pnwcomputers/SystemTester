@@ -59,7 +59,7 @@ Then run `SystemTester.bat` or invoke the PS1 directly.
 SystemTester requires the Sysinternals Suite for most tests.
 
 **Automatic (recommended):**
-Use batch launcher **Menu Option 5** — downloads directly from Microsoft, VPN-compatible.
+Use batch launcher **Menu Option 5** — downloads directly from Microsoft.
 
 **Manual:**
 1. Download from [live.sysinternals.com](https://live.sysinternals.com) or the [Microsoft Store page](https://docs.microsoft.com/sysinternals)

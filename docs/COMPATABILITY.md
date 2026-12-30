@@ -63,9 +63,11 @@ The v2.6 engine uses a three-method cascade:
 |--------|-----|---------------|-------|
 | curl.exe (primary) | 1.3 | Yes | WinHTTP/Schannel; ships with Windows 10 1803+ |
 | BITS (fallback) | 1.3 | Yes | Background Intelligent Transfer Service |
-| Invoke-WebRequest (last resort) | 1.2/1.3 | Partial | .NET; may fail under TLS-intercepting proxies |
+| Invoke-WebRequest (last resort) | 1.2/1.3 | Partial | .NET |
 
 curl.exe is available on Windows 10 version 1803 and later. On older systems, BITS is the primary method.
+
+All three check the server's certificate. On a network that inspects web traffic with a certificate Windows doesn't trust, the speed is not measured and the report says why.
 
 ---
 

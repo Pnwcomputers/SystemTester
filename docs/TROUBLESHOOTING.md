@@ -9,7 +9,8 @@
 | Sysinternals tools not found | Use launcher Menu Option 5 to auto-download (~35 MB from Microsoft) |
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
 | GPU tests all SKIPPED | Install NVIDIA/AMD drivers; nvidia-smi ships with NVIDIA drivers |
-| Extra Test Tools download fails | Disconnect any TLS-inspecting VPN/proxy and retry (these downloads keep certificate checks on). A "SHA-256 mismatch" means the file was not the expected release - nothing is kept. For a newer vendor release, update the URL and hash in `$script:ExtraToolCatalog`. Manual link is printed on failure |
+| A download fails with a certificate error | The server could not be verified, so nothing was kept. The network may inspect web traffic (company filter, some VPNs and antivirus). Use another network, or download by hand from the vendor page the message shows. If the browser warns too, stop there |
+| Extra Test Tools download fails | Retry on a network that doesn't inspect web traffic. A "SHA-256 mismatch" means the file was not the expected release - nothing is kept. For a newer vendor release, update the URL and hash in `$script:ExtraToolCatalog`. Manual link is printed on failure |
 | Extra tool says "NOT STARTED - integrity check failed" | The tool's EXE no longer matches the hash recorded at download, or its signature is wrong. Re-download it from Extra Test Tools (choose its number). Tools downloaded with v3.2 show "no EXE hash recorded" until re-downloaded once |
 | BlueScreenView download says "SHA-256 mismatch" right after a NirSoft update | NirSoft's hash page can lag a few minutes behind a new release. Retry later |
 | CrystalDiskInfo / BlueScreenView SKIPPED in the report | Download them first (Option 7) and run SystemTester as administrator |
@@ -21,6 +22,7 @@
 ### Speed test fails or shows 0 Mbps
 **v2.6 approach:** The speed test tries curl.exe (WinHTTP/Schannel) first, then BITS, then Invoke-WebRequest. If all three fail:
 - Check that outbound HTTPS (port 443) is not blocked by a firewall or security appliance
+- If the report says a test server's certificate could not be verified, the network inspects web traffic. Test from another network
 - Try disabling VPN temporarily — Mullvad, WireGuard, and similar VPNs add significant overhead and occasionally block test endpoints
 - Check `%TEMP%` for a leftover `speedtest_*.tmp` file and delete it
 
