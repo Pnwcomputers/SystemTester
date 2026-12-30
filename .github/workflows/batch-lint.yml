@@ -21,10 +21,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # Static checks: every goto / call :label target must exist, and every
+      # Static checks: every goto / call :label target must exist, every
       # tracked .bat must be covered by the CRLF rule in .gitattributes
-      # (cmd.exe mis-parses labels in LF-only files).
-      - name: Static checks (labels, line endings)
+      # (cmd.exe mis-parses labels in LF-only files), and an echo line inside a
+      # ( ) block must write ")" as "^)" (a bare one ends the block there).
+      - name: Static checks (labels, line endings, parentheses)
         shell: pwsh
         run: |
           $failed = $false
@@ -55,6 +56,29 @@ jobs:
                   $failed = $true
                 }
               }
+            }
+
+            $depth = 0
+            $continued = $false
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              $l = $lines[$i]
+              $skip = $continued -or $l -match '^\s*(::|@?rem(\s|$))'
+              $continued = $l -match '\^\s*$'
+              if ($skip) { continue }
+              # Drop escaped characters and quoted text; what is left can open or close a block.
+              $bare = ($l -replace '\^.', '') -replace '"[^"]*"?', ''
+              if ($bare -match '^\s*@?echo') {
+                if ($depth -gt 0 -and $bare.Contains(')')) {
+                  Write-Host "::error file=$rel,line=$($i+1)::Unescaped ')' in echo text ends the block early; write ^)"
+                  $failed = $true
+                }
+                continue
+              }
+              $depth += ([regex]::Matches($bare, '\(')).Count - ([regex]::Matches($bare, '\)')).Count
+            }
+            if ($depth -ne 0) {
+              Write-Host "::error file=$rel::Parentheses don't balance ($depth left open)"
+              $failed = $true
             }
           }
           if ($failed) { exit 1 }
@@ -103,6 +127,15 @@ jobs:
           )
           findstr /c:"Return to Main Menu" "%RUNNER_TEMP%\gpu_out.txt" >nul || (
             echo ::error::GPU Tools submenu was never reached
+            exit /b 1
+          )
+          rem GPU-Z is not on the runner: only the "Not installed" line may appear.
+          findstr /l /c:"[OK] GPU-Z" "%RUNNER_TEMP%\gpu_out.txt" >nul && (
+            echo ::error::The menu says GPU-Z is installed, but it is not
+            exit /b 1
+          )
+          findstr /l /c:"[ ] GPU-Z.exe - Not installed" "%RUNNER_TEMP%\gpu_out.txt" >nul || (
+            echo ::error::The menu does not say that GPU-Z is missing
             exit /b 1
           )
           echo GPU submenu no-input guard works.

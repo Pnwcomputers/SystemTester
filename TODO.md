@@ -45,16 +45,6 @@ New ideas go in as proposals, at the end, marked "proposal" under From.
 - **Done when:** tests cover bad DISM with clean SFC (warns), clean DISM with bad SFC (warns) and both clean (no warning).
 - **Issue:** none yet
 
-### ST-04: The launcher tells the truth about missing tools
-
-- **Milestone:** M1
-- **Needs:** nothing
-- **From:** review of Dec 29
-- **Why:** In a batch file, a `)` inside `echo` text ends the block early unless it is written `^)`. On a PC without GPU-Z the menu shows both "[OK] GPU-Z.exe - Installed ( bytes" and "Not installed"; the log of the batch check shows it. The same slip at line 196 can print "Completed successfully." after a failed run.
-- **Where:** `SystemTester.bat` (lines 196, 463, 465 and 482, then search for others), `.github/workflows/batch-lint.yml`
-- **Done when:** the batch check fails if "[OK] GPU-Z" appears on a machine without GPU-Z, and it passes.
-- **Issue:** none yet
-
 ### ST-05: The launcher finds the NVIDIA tool where current drivers put it
 
 - **Milestone:** M1
@@ -118,3 +108,4 @@ New ideas go in as proposals, at the end, marked "proposal" under From.
 ## Done
 
 - ST-00: One roadmap and to-do list, a lint check that can fail, and the `build` and `test` checks the branch rules ask for (Dec 29, 2026)
+- ST-04: The launcher says a tool is missing when it is, no longer reports success after a failed run, and the batch check fails if either slip comes back (Dec 29, 2026)

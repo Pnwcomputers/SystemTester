@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
 - **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
 
+### 🔧 Fixed
+- **Launcher:** the GPU Tools menu no longer shows GPU-Z and AMD drivers as both installed and missing, a failed interactive run no longer also prints "Completed successfully.", and the AMD page no longer runs its "found" and "not found" text together. The batch file check now fails on this kind of mistake.
+
 ### 🔧 Project
 - `ROADMAP.md` and `TODO.md` hold the plan and the next steps. The planned items listed here and in the README moved there.
 - The PowerShell lint fails on error-level findings instead of only listing them. Pull requests now get the `build`, `test` and `lint` checks that the branch rules ask for, and editing `Compare-SystemTesterReports.ps1` runs the report tests.

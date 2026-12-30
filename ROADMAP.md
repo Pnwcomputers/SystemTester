@@ -25,7 +25,7 @@ These tests use saved samples and stand-ins. They don't test a PC.
 
 A technician can act on the summary without checking it against the detailed report first.
 
-- **Status:** not started
+- **Status:** in progress (ST-04 is done)
 - **Done when:** ST-01 to ST-07 are done, each with a test that fails on the old behavior.
 
 ### M2: Proven on real PCs

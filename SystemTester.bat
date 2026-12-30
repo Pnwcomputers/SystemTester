@@ -193,7 +193,7 @@ if "%ST_DEBUG%"=="1" set "PS_EXTRA=-NoExit"
 powershell.exe -NoProfile -ExecutionPolicy Bypass %PS_EXTRA% -File "%SCRIPT_PS1%"
 echo.
 if errorlevel 1 (
-    echo [ERROR] Script failed (code: %errorlevel%)
+    echo [ERROR] Script failed ^(code: %errorlevel%^)
     pause
 ) else (
     echo Completed successfully.
@@ -453,9 +453,9 @@ if exist "%GPUZ_PATH%" (
     for %%A in ("%GPUZ_PATH%") do set "GPUZ_SIZE=%%~zA"
     if not defined GPUZ_SIZE set "GPUZ_SIZE=0"
     if !GPUZ_SIZE! LSS 500000 (
-        echo [!] GPU-Z.exe - File appears incomplete (!GPUZ_SIZE! bytes)
+        echo [^^!] GPU-Z.exe - File appears incomplete ^(!GPUZ_SIZE! bytes^)
     ) else (
-        echo [OK] GPU-Z.exe - Installed (!GPUZ_SIZE! bytes)
+        echo [OK] GPU-Z.exe - Installed ^(!GPUZ_SIZE! bytes^)
     )
 ) else (
     echo [ ] GPU-Z.exe - Not installed
@@ -472,7 +472,7 @@ set "AMD_COUNT="
 for /f %%A in ('powershell -NoProfile -Command "(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object { Get-ItemProperty $_.PsPath -ErrorAction SilentlyContinue } | Where-Object { $_.DriverDesc -match 'AMD|Radeon' }).Count" 2^>nul') do set "AMD_COUNT=%%A"
 if not defined AMD_COUNT set "AMD_COUNT=0"
 if not "!AMD_COUNT!"=="0" (
-    echo [OK] AMD GPU Drivers - Detected (!AMD_COUNT! device^(s^))
+    echo [OK] AMD GPU Drivers - Detected ^(!AMD_COUNT! device^(s^)^)
 ) else (
     echo [ ] AMD GPU Drivers - Not detected
 )
@@ -584,7 +584,7 @@ if exist "%NVIDIA_SMI%" (
     echo Full nvidia-smi output:
     "%NVIDIA_SMI%"
 ) else (
-    echo [!] NVIDIA-SMI not found
+    echo [^^!] NVIDIA-SMI not found
     echo.
     echo This tool is included with NVIDIA GPU drivers.
     echo.
@@ -632,13 +632,13 @@ if not "!AMD_COUNT!"=="0" (
     echo       nvidia-smi by default.
     echo.
     echo AMD Tools available:
-    echo - AMD Radeon Software (included with drivers)
-    echo - AMD Cleanup Utility (for driver issues)
+    echo - AMD Radeon Software ^(included with drivers^)
+    echo - AMD Cleanup Utility ^(for driver issues^)
     echo.
     echo Update drivers from:
     echo https://www.amd.com/en/support
 ) else (
-    echo [!] AMD GPU not detected
+    echo [^^!] AMD GPU not detected
     echo.
     echo If you have an AMD GPU but it's not detected:
     echo 1. Update AMD drivers from: https://www.amd.com/en/support
@@ -751,7 +751,7 @@ echo --------------------------------------------------------
 :: GPU-Z
 if exist "%GPU_TOOLS_DIR%\GPU-Z.exe" (
     for %%A in ("%GPU_TOOLS_DIR%\GPU-Z.exe") do (
-        if %%~zA LSS 500000 (echo [!] GPU-Z.exe - Incomplete ^(%%~zA bytes^)) else (echo [OK] GPU-Z.exe - Installed ^(%%~zA bytes^))
+        if %%~zA LSS 500000 (echo [^^!] GPU-Z.exe - Incomplete ^(%%~zA bytes^)) else (echo [OK] GPU-Z.exe - Installed ^(%%~zA bytes^))
     )
 ) else (echo [ ] GPU-Z.exe          - Not installed)
 
