@@ -376,11 +376,14 @@ if %FILE_SIZE% LSS %MIN_ZIP_SIZE% (
 echo File downloaded: %FILE_SIZE% bytes
 echo.
 echo Extracting...
-if not exist "%SYSINT_DIR%" mkdir "%SYSINT_DIR%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%ZIP_FILE%' -DestinationPath '%SYSINT_DIR%' -Force; Write-Host 'Extracted successfully' -ForegroundColor Green"
+:: The PS1 unpacks to a staging folder, keeps only programs with a valid
+:: Microsoft signature and then copies them into place.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { . $env:SCRIPT_PS1; if (Install-SysinternalsSuite -ZipFile $env:ZIP_FILE -TargetDir $env:SYSINT_DIR) { exit 0 } } catch { Write-Host $_ -ForegroundColor Red }; exit 1"
 
 if errorlevel 1 (
-    echo [ERROR] Extraction failed. Remove any partial files and retry.
+    echo [ERROR] The tools were not installed. See the reason above.
+    echo Retry, or download them by hand from the vendor page:
+    echo   https://learn.microsoft.com/sysinternals/downloads/sysinternals-suite
     if exist "%ZIP_FILE%" del "%ZIP_FILE%" 2>nul
     pause
     goto MENU
@@ -390,7 +393,7 @@ del "%ZIP_FILE%" 2>nul
 echo.
 set "TOOL_COUNT=0"
 for %%F in ("%SYSINT_DIR%\*.exe") do set /a TOOL_COUNT+=1
-echo [SUCCESS] %TOOL_COUNT% tools installed in %SYSINT_DIR%
+echo [OK] %TOOL_COUNT% tools are now in %SYSINT_DIR%
 echo.
 echo TIP: Use Menu Option 4 to verify tool integrity
 echo.

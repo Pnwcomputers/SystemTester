@@ -10,6 +10,8 @@
 | Reports not appearing | Check `<script dir>\Reports\` subfolder — auto-created on first run |
 | GPU tests all SKIPPED | Install NVIDIA/AMD drivers; nvidia-smi ships with NVIDIA drivers |
 | A download fails with a certificate error | The server could not be verified, so nothing was kept. The network may inspect web traffic (company filter, some VPNs and antivirus). Use another network, or download by hand from the vendor page the message shows. If the browser warns too, stop there |
+| Sysinternals download says "LEFT OUT" | That program has no valid Microsoft signature, so it was not installed. Download the suite again, or get the tool from the Microsoft page |
+| MSI Afterburner or FurMark "was downloaded but not kept" | The file has no valid signature. Get it from the vendor page the message shows |
 | Extra Test Tools download fails | Retry on a network that doesn't inspect web traffic. A "SHA-256 mismatch" means the file was not the expected release - nothing is kept. For a newer vendor release, update the URL and hash in `$script:ExtraToolCatalog`. Manual link is printed on failure |
 | Extra tool says "NOT STARTED - integrity check failed" | The tool's EXE no longer matches the hash recorded at download, or its signature is wrong. Re-download it from Extra Test Tools (choose its number). Tools downloaded with v3.2 show "no EXE hash recorded" until re-downloaded once |
 | BlueScreenView download says "SHA-256 mismatch" right after a NirSoft update | NirSoft's hash page can lag a few minutes behind a new release. Retry later |

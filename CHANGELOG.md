@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🔧 Changed
 - **Every download checks the server's certificate**, with no exceptions: the Sysinternals Suite, MSI Afterburner, FurMark and the network speed test now do what the Extra Test Tools already did. On a network that inspects web traffic with a certificate Windows doesn't trust, they fail, keep nothing and say to use another network or download by hand from the vendor page. The speed test says why it couldn't measure. The last WebClient fallback of the Sysinternals download is gone.
-- `tests/downloads.Tests.ps1` checks this against a local server with an untrusted certificate, and fails if a certificate check is switched off in any script.
+- **Downloads are checked before use:** the Sysinternals download (Option 5) installs only programs with a valid Microsoft signature and names any it leaves out. MSI Afterburner and FurMark must have a valid signature, and the signer's name is shown; a file without one is deleted and the vendor page is given.
+- `tests/downloads.Tests.ps1` checks certificates against a local server with an untrusted certificate, and fails if a certificate check is switched off in any script.
 - **LibreHardwareMonitor note** (shown before download and launch) and the README now explain its PawnIO prompt: OK installs the PawnIO kernel driver, which stays on the machine after the tool closes; Cancel still opens the tool with fewer CPU and motherboard sensors.
 - **README** follows DeployWorkstation's layout: version tables, emoji section headings, Roadmap, Contributing, License, Support & Contact and Statistics sections.
 

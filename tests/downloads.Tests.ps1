@@ -124,6 +124,80 @@ try {
         Assert-Test (($script:Said -join "`n") -match $case[1]) "$($case[0]): the vendor page must be shown."
     }
 
+    # --- What arrived is checked before it is used ---------------------------------
+    # The stand-in reads the signature result from the file's text: "<status>|<subject>".
+    function Get-AuthenticodeSignature {
+        param([string]$FilePath)
+        $status, $subject = [System.IO.File]::ReadAllText($FilePath) -split '\|', 2
+        [pscustomobject]@{ Status = $status; StatusMessage = "fixture $status"; SignerCertificate = [pscustomobject]@{ Subject = $subject } }
+    }
+    $microsoft = 'Valid|CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'
+    function New-FixtureZip {
+        param([string]$Name, [hashtable]$Files)
+        $dir = Join-Path $root "$Name-content"
+        [void][System.IO.Directory]::CreateDirectory($dir)
+        foreach ($f in $Files.Keys) { [System.IO.File]::WriteAllText((Join-Path $dir $f), $Files[$f]) }
+        $zip = Join-Path $root "$Name.zip"
+        Compress-Archive -Path (Join-Path $dir '*') -DestinationPath $zip
+        return $zip
+    }
+    $suite = Join-Path $root 'Sysinternals'
+    [void][System.IO.Directory]::CreateDirectory($suite)
+    [System.IO.File]::WriteAllText((Join-Path $suite 'old.exe'), 'earlier copy')
+    $zip = New-FixtureZip -Name 'mixed' -Files @{
+        'psinfo.exe' = $microsoft; 'pslist.exe' = $microsoft; 'Eula.txt' = 'text'
+        'unsigned.exe' = 'NotSigned|'; 'altered.exe' = $microsoft.Replace('Valid', 'HashMismatch'); 'untrusted.exe' = $microsoft.Replace('Valid', 'UnknownError')
+        'other.exe' = 'Valid|CN=Someone Else, O=Someone Else, C=US'
+        'lookalike.exe' = 'Valid|CN=Not Microsoft Corporation, O=Not Microsoft Corporation, C=US'
+        'driver.sys' = 'NotSigned|'; 'old.exe' = 'NotSigned|'
+    }
+    $script:Said.Clear()
+    Assert-Test ((Install-SysinternalsSuite -ZipFile $zip -TargetDir $suite) -eq $true) 'A suite with signed tools installs.'
+    $present = @(Get-ChildItem -LiteralPath $suite -File | ForEach-Object { $_.Name } | Sort-Object)
+    Assert-Test (($present -join ' ') -eq 'Eula.txt old.exe psinfo.exe pslist.exe') "Only Microsoft-signed programs are installed, found: $present"
+    Assert-Test ([System.IO.File]::ReadAllText((Join-Path $suite 'old.exe')) -eq 'earlier copy') 'A left-out program must not replace an earlier copy.'
+    $text = $script:Said -join "`n"
+    foreach ($name in 'unsigned.exe', 'altered.exe', 'untrusted.exe', 'other.exe', 'lookalike.exe', 'driver.sys') {
+        Assert-Test ($text -match "LEFT OUT: $([regex]::Escape($name))") "$name must be named as left out."
+    }
+    Assert-Test ($text -match '2 tools installed') 'The number of installed tools must be right.'
+    $empty = Join-Path $root 'Sysinternals2'
+    $zip = New-FixtureZip -Name 'unsigned' -Files @{ 'psinfo.exe' = 'NotSigned|' }
+    Assert-Test ((Install-SysinternalsSuite -ZipFile $zip -TargetDir $empty) -eq $false) 'A suite with no signed tool is refused.'
+    Assert-Test (-not (Test-Path -LiteralPath $empty) -and -not (Test-Path -LiteralPath "$empty.new")) 'A refused suite leaves nothing behind.'
+    $broken = Join-Path $root 'broken.zip'
+    [System.IO.File]::WriteAllText($broken, 'not a zip')
+    Assert-Test ((Install-SysinternalsSuite -ZipFile $broken -TargetDir $empty) -eq $false) 'A broken ZIP is refused.'
+
+    $script:Arrives = $null
+    function Invoke-FileDownload {
+        param([string]$Url, [string]$OutFile, [long]$MinBytes, [int]$TimeoutSec)
+        Copy-Item -LiteralPath $script:Arrives -Destination $OutFile
+        [pscustomobject]@{ Success = $true; Method = 'fixture'; Bytes = 1; Error = ''; CertificateProblem = $false }
+    }
+    $gpu = Join-Path $root 'Tools'
+    $exe = Join-Path $root 'arrives.exe'
+    $signed = 'Valid|CN=Fixture Vendor, O=Fixture Vendor, C=TW'
+    foreach ($case in @(
+            @('FurMark', $signed, $true), @('FurMark', 'NotSigned|', $false), @('FurMark', $signed.Replace('Valid', 'HashMismatch'), $false)
+            @('MSIAfterburner', $signed, $true), @('MSIAfterburner', 'NotSigned|', $false)
+        )) {
+        $tool, $content, $kept = $case
+        [System.IO.File]::WriteAllText($exe, $content)
+        $script:Arrives = if ($tool -eq 'FurMark') { $exe } else {
+            New-FixtureZip -Name ([guid]::NewGuid().ToString('N')) -Files @{ 'Setup.exe' = $content; 'Readme.txt' = 'text' }
+        }
+        $file = Join-Path $gpu $(if ($tool -eq 'FurMark') { 'FurMark_Setup.exe' } else { 'MSIAfterburnerSetup.zip' })
+        $script:Said.Clear()
+        $result = Invoke-GPUToolDownload -Tool $tool -TargetDir $gpu
+        $text = $script:Said -join "`n"
+        Assert-Test ($result -eq $kept -and (Test-Path -LiteralPath $file) -eq $kept) "$tool with '$content': kept must be $kept."
+        Assert-Test (-not (Test-Path -LiteralPath "$file.check")) "$tool`: the check leaves no folder."
+        if ($kept) { Assert-Test ($text -match 'Fixture Vendor') "$tool`: the signer must be shown." }
+        else { Assert-Test ($text -notmatch 'SUCCESS' -and $text -match 'by hand from the vendor page') "$tool`: a refused file must say so." }
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    }
+
     Microsoft.PowerShell.Utility\Write-Host "Download regression passed: $script:Assertions assertions" -ForegroundColor Green
 } finally {
     if ($server) {

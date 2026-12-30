@@ -3206,6 +3206,76 @@ function Get-WebText {
     }
 }
 
+# Signature check of a downloaded GPU tool: the EXE itself, or every EXE in a ZIP.
+# The publishers' signer names are not recorded here, so any valid signature is
+# accepted and the signer is shown. Returns Ok and Text (signer, or what is wrong).
+function Test-GPUToolPackage {
+    param([Parameter(Mandatory)][string]$Path)
+    $stage = "$Path.check"
+    try {
+        if ($Path -like '*.zip') {
+            Expand-Archive -LiteralPath $Path -DestinationPath $stage -Force -ErrorAction Stop | Out-Null
+            $programs = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object { $_.Extension -eq '.exe' })
+        } else {
+            $programs = @(Get-Item -LiteralPath $Path -ErrorAction Stop)
+        }
+        if ($programs.Count -eq 0) { return [pscustomobject]@{ Ok = $false; Text = "no program found in the package" } }
+        $signers = @()
+        foreach ($program in $programs) {
+            $sig = Test-ExtraToolSignature -Entry @{ Key = $program.Name } -Path $program.FullName -AtDownload
+            if ($sig.Status -ne "Valid") {
+                $why = if ($sig.Status -eq "NotSigned") { "not signed, so its publisher can't be checked" } else { $sig.State }
+                return [pscustomobject]@{ Ok = $false; Text = "$($program.Name): $why" }
+            }
+            $signers += ($sig.State -replace '^valid: ', '')
+        }
+        return [pscustomobject]@{ Ok = $true; Text = (@($signers | Select-Object -Unique) -join '; ') }
+    } catch {
+        return [pscustomobject]@{ Ok = $false; Text = "could not be checked: $($_.Exception.Message)" }
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+# Unpack a downloaded Sysinternals ZIP - called from SystemTester.bat (Option 5).
+# Every program in it must have a valid Microsoft signature; one that doesn't is
+# named and left out. Returns $true when at least one EXE was installed.
+function Install-SysinternalsSuite {
+    param([Parameter(Mandatory)][string]$ZipFile, [Parameter(Mandatory)][string]$TargetDir)
+    $stage = "$TargetDir.new"
+    $publisher = @{ Signer = '(^|, )O=Microsoft Corporation(,|$)' }
+    try {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
+        Expand-Archive -LiteralPath $ZipFile -DestinationPath $stage -Force -ErrorAction Stop | Out-Null
+        Write-Host "Checking signatures..." -ForegroundColor Yellow
+        $installed = 0; $leftOut = 0
+        foreach ($file in @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object { $_.Extension -in '.exe', '.dll', '.sys', '.com' })) {
+            $sig = Test-ExtraToolSignature -Entry $publisher -Path $file.FullName -AtDownload
+            if ($sig.Ok) {
+                if ($file.Extension -eq '.exe') { $installed++ }
+                continue
+            }
+            Write-Host "  LEFT OUT: $($file.Name) - $($sig.State)" -ForegroundColor Red
+            Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+            $leftOut++
+        }
+        if ($installed -eq 0) {
+            Write-Host "ERROR: No tool in the download has a valid Microsoft signature. Nothing was installed." -ForegroundColor Red
+            return $false
+        }
+        if (-not (Test-Path -LiteralPath $TargetDir)) { New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null }
+        Get-ChildItem -LiteralPath $stage -Force | Copy-Item -Destination $TargetDir -Recurse -Force -ErrorAction Stop
+        Write-Host "$installed tools installed, each with a valid Microsoft signature." -ForegroundColor Green
+        if ($leftOut) { Write-Host "$leftOut file(s) left out, see above. An older copy in the folder was not changed." -ForegroundColor Yellow }
+        return $true
+    } catch {
+        Write-Host "ERROR: Could not install the tools: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # GPU Tool auto-downloader — called from SystemTester.bat via -DownloadGPUTool param.
 # Uses curl.exe -> BITS -> Invoke-WebRequest in order, stops on first success.
 # Keeping this in PS1 avoids all cmd.exe ^ continuation / delayed-expansion escaping
@@ -3258,8 +3328,17 @@ function Invoke-GPUToolDownload {
         Write-DownloadHelp -Download $dl -Page $config.Page
         return $false
     }
+    $check = Test-GPUToolPackage -Path $outFile
+    if (-not $check.Ok) {
+        Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+        Write-Host "ERROR: $Tool was downloaded but not kept - $($check.Text)" -ForegroundColor Red
+        Write-Host "  Download it by hand from the vendor page: $($config.Page)" -ForegroundColor Yellow
+        return $false
+    }
     Write-Host "SUCCESS: $Tool downloaded" -ForegroundColor Green
     Write-Host "Saved to: $outFile" -ForegroundColor White
+    Write-Host "Valid signature from: $($check.Text)" -ForegroundColor White
+    Write-Host "Check that this is the publisher you expect before you run it." -ForegroundColor Yellow
     Write-Host $config.Note -ForegroundColor Cyan
     return $true
 }

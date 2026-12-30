@@ -79,8 +79,8 @@ v3.3 also adds optional shared toolkit cases for both editions, Recovery Edition
 | **2** | Run ALL Tests Automatically | Launches the entire diagnostic suite sequentially in zero-touch automated mode. |
 | **3** | Fix PowerShell Execution Policy | Resolves local execution policy restrictions blocking PowerShell script execution. |
 | **4** | Verify Tool Integrity | Audits digital signatures on bundled Sysinternals binaries, then re-checks each downloaded extra test tool against the SHA-256 recorded at download and its signature. |
-| **5** | Download/Update Sysinternals Suite | Automatically fetches or updates the required Sysinternals toolkit binaries. |
-| **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. |
+| **5** | Download/Update Sysinternals Suite | Fetches or updates the Sysinternals tools. Only programs with a valid Microsoft signature are installed. |
+| **6** | GPU Testing Tools Manager | Configures and manages optional GPU diagnostic utilities. MSI Afterburner and FurMark downloads are kept only with a valid signature, and the signer is shown. |
 | **7** | Extra Test Tools | Downloads, runs and update-checks portable third-party test tools (disk health, disk speed, sensors, CPU/RAM stress, BSOD analysis) kept in `Tools\`. |
 | **8** | Help / Troubleshooting | Displays common error resolutions, execution policy guides, and usage details. |
 | **9** | Exit | Safely closes the utility launcher. |
@@ -337,6 +337,7 @@ SystemTester/
 │   └── FIXTURE-VALIDATION.md
 ├── tests/
 │   ├── reporting.Tests.ps1
+│   ├── downloads.Tests.ps1
 │   ├── extratools.Tests.ps1
 │   └── offline.Tests.ps1
 ├── Troubleshooting/
@@ -456,6 +457,7 @@ Run the safe fixture regression checks (the same ones CI runs) without touching 
 ```powershell
 .\tests\reporting.Tests.ps1
 .\tests\extratools.Tests.ps1
+.\tests\downloads.Tests.ps1
 .\tests\offline.Tests.ps1
 .\toolkit\Test-PnwcToolkit.ps1
 ```
