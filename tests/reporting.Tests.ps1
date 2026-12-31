@@ -178,6 +178,44 @@ try {
 
     $ExportStructured = $false
 
+    # Verify free-space thresholds in the saved summary, including decimal values.
+    $savedStorageReportDir = $ReportDir
+    $savedStorageResults = $script:TestResults
+    $ReportDir = Join-Path $root 'storage summary'
+    $script:TestResults = @(@{
+        Tool='Storage-Overview'; Description='Storage information'; Status='SUCCESS'; Duration=100
+        Output=@"
+LOGICAL DRIVES:
+C: - 100 GB total, 8.4 GB free (8.4%)
+D: - 100 GB total, 50.5 GB free (50.5%)
+E: - 100 GB total, 8 GB free (8%)
+F: - 100 GB total, 10 GB free (10%)
+G: - 100 GB total, 19.9 GB free (19.9%)
+H: - 100 GB total, 20 GB free (20%)
+I: - 100 GB total, 9.9 GB free (9.9%)
+"@
+    })
+    $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        # The writer uses PowerShell's invariant interpolation, even on comma-decimal hosts.
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]::GetCultureInfo('de-DE')
+        Assert-Test (New-Report) 'Storage fixture should save without prompting.'
+    } finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture
+    }
+    $storageSummaryFile = @(Get-ChildItem -LiteralPath $ReportDir -Filter 'SystemTest_Clean_*.txt')[0]
+    $storageSummary = Get-Content -LiteralPath $storageSummaryFile.FullName -Raw
+    Assert-Test ($storageSummary -match 'CRITICAL: Drive C: has less than 10% free space') '8.4% free must be critical.'
+    Assert-Test ($storageSummary -notmatch '(CRITICAL|WARNING): Drive D:') '50.5% free must not warn.'
+    Assert-Test ($storageSummary -match 'CRITICAL: Drive E: has less than 10% free space') '8% free must still be critical.'
+    Assert-Test ($storageSummary -match 'WARNING: Drive F: has less than 20% free space' -and $storageSummary -notmatch 'CRITICAL: Drive F:') '10% is warning, not critical.'
+    Assert-Test ($storageSummary -match 'WARNING: Drive G: has less than 20% free space') '19.9% free must warn without rounding to 20.'
+    Assert-Test ($storageSummary -notmatch '(CRITICAL|WARNING): Drive H:') '20% free must not warn.'
+    Assert-Test ($storageSummary -match 'CRITICAL: Drive I: has less than 10% free space') '9.9% free must be critical without rounding to 10.'
+
+    $ReportDir = $savedStorageReportDir
+    $script:TestResults = $savedStorageResults
+
     $savedReportDir = $ReportDir
     $ReportDir = ''
     $CaseRoot = Join-Path $root 'cases'

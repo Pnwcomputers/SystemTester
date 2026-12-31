@@ -2661,11 +2661,11 @@ function New-Report {
     # === STORAGE CAPACITY ===
     $storageInfo = $script:TestResults | Where-Object {$_.Tool -eq "Storage-Overview"}
     if ($storageInfo) {
-        $drives = $storageInfo.Output -split "`n" | Where-Object {$_ -match "([A-Z]:).*\((\d+)%\)"}
+        $drives = $storageInfo.Output -split "`n"
         foreach ($drive in $drives) {
-            if ($drive -match "([A-Z]:).*\((\d+)%\)") {
+            if ($drive -match "([A-Z]:).*\(([0-9]+(?:\.[0-9]+)?)%\)") {
                 $driveLetter = $matches[1]
-                $freePercent = [int]$matches[2]
+                $freePercent = [double]::Parse($matches[2], [System.Globalization.CultureInfo]::InvariantCulture)
                 
                 if ($freePercent -lt 10) {
                     $recommendations += "* CRITICAL: Drive $driveLetter has less than 10% free space"
